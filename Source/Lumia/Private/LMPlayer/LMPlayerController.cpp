@@ -1,5 +1,6 @@
 #include "LMPlayer/LMPlayerController.h"
 #include "LMQTE/LMQTEComponent.h"
+#include "InputKeyEventArgs.h"
 #include "Blueprint/UserWidget.h"
 
 #include "Engine/LocalPlayer.h"
@@ -46,6 +47,14 @@ ALMPlayerController::ALMPlayerController()
 {
 	PlayerCameraManagerClass = ALMPlayerCameraManager::StaticClass();
 	QTEComponent = CreateDefaultSubobject<ULMQTEComponent>(TEXT("QTEComponent"));
+}
+
+// 리듬에 사용된 누름을 소비하고, 시작 전부터 눌렀던 키의 해제는 엔진에도 전달한다.
+bool ALMPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	if (QTEComponent && QTEComponent->SubmitRhythmKey(Params.Key, Params.Event))
+		return true;
+	return Super::InputKey(Params);
 }
 
 // 공용 전투 효과를 먼저 비동기로 요청하고 기존 HUD를 연결한다.

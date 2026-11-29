@@ -4,6 +4,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
+#include "LevelSequencePlayer.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPlayer/LMPlayerController.h"
 #include "LMUI/LMQTEWidget.h"
@@ -52,12 +53,19 @@ bool ULMQTEComponent::IsConfigValid(const FLMQTEConfig& _Config) const
     return bStartInside && bGoalInside && FMath::IsFinite(_Config.DragRadius) && _Config.DragRadius > 0.0f && _Config.DragRadius <= 1.0f && FVector2D::Distance(_Config.DragStart, _Config.DragGoal) > 2.0 * _Config.DragRadius;
 }
 
-// 화면 생성 콜백의 취소까지 반영한 후에만 실제 입력 창을 연다.
+// 누르기·연타·드래그 요청을 공용 입력 창으로 전달한다.
 bool ULMQTEComponent::StartQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config, int32& NewRequestId)
 {
+    return OpenQTE(_RequestOwner, _Config, NewRequestId, nullptr, nullptr);
+}
+
+// 화면 생성 콜백의 취소까지 반영한 후에만 실제 입력 창을 연다.
+bool ULMQTEComponent::OpenQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config, int32& NewRequestId, const FLMRhythmQTESettings* RhythmSettings, ULevelSequencePlayer* SequencePlayer)
+{
     NewRequestId = INDEX_NONE;
+    if (!RhythmSettings && !IsConfigValid(_Config)) return false;
     ALMPlayerController* PlayerOwner = Cast<ALMPlayerController>(GetOwner());
-    if (HasActiveQTE() || bIsEndingPlay || !bAppActive || !IsValid(_RequestOwner) || _RequestOwner->IsActorBeingDestroyed() || !IsValid(PlayerOwner) || !PlayerOwner->CanStartQTE() || !GetWorld() || _RequestOwner->GetWorld() != GetWorld() || !IsConfigValid(_Config))
+    if (HasActiveQTE() || bIsEndingPlay || !bAppActive || !IsValid(_RequestOwner) || _RequestOwner->IsActorBeingDestroyed() || !IsValid(PlayerOwner) || !PlayerOwner->CanStartQTE() || !GetWorld() || _RequestOwner->GetWorld() != GetWorld())
     {
         return false;
     }
@@ -65,11 +73,26 @@ bool ULMQTEComponent::StartQTE(AActor* _RequestOwner, const FLMQTEConfig& _Confi
     {
         return false;
     }
+    if (RhythmSettings)
+    {
+        TOptional<double> ClipDuration;
+        if (SequencePlayer)
+        {
+            if (!IsValid(SequencePlayer) || SequencePlayer->GetWorld() != GetWorld()) return false;
+            ClipDuration = SequencePlayer->GetDuration().AsSeconds();
+        }
+        if (!RhythmChart.Prepare(*RhythmSettings, ClipDuration)) return false;
+        RhythmSequencePlayer = SequencePlayer;
+        if (SequencePlayer)
+            InputStartTime = SequencePlayer->GetStartTime().AsSeconds();
+    }
 
     // 준비 단계도 예약하여 위젯 BP 콜백이 다른 화면이나 QTE를 열지 못하게 한다.
     bStarting = true;
     bStartCancelled = false;
     Config = _Config;
+    if (RhythmSettings)
+        Config.TimeLimit = static_cast<float>(FMath::Min(RhythmChart.Duration, static_cast<double>(MAX_flt)));
     RequestOwner = _RequestOwner;
     InputOwner = PlayerOwner;
     ActiveRequestId = NextRequestId++;
@@ -97,7 +120,10 @@ bool ULMQTEComponent::StartQTE(AActor* _RequestOwner, const FLMQTEConfig& _Confi
     }
     if (bOpened)
     {
-        ActiveWidget->UpdateQTE(1.0f, 0.0f);
+        if (RhythmSettings)
+            UpdateRhythm(SequencePlayer ? GetRhythmTime() : 0.0, FKey());
+        else
+            ActiveWidget->UpdateQTE(1.0f, 0.0f);
         bOpened = !bStartCancelled && !bIsEndingPlay && IsValid(ActiveWidget) && ActiveWidget->IsInViewport() && RequestOwner.IsValid() && InputOwner.IsValid() && InputOwner->CanStartQTE();
     }
     if (!bOpened)
@@ -108,20 +134,21 @@ bool ULMQTEComponent::StartQTE(AActor* _RequestOwner, const FLMQTEConfig& _Confi
         return false;
     }
 
-    BeginInput(FPlatformTime::Seconds());
+    BeginInput();
     NewRequestId = ActiveRequestId;
     bStarting = false;
     return true;
 }
 
 // 비활성 때 관찰한 누름 상태를 유지하여 창이 열린 뒤의 새 입력만 인정한다.
-void ULMQTEComponent::BeginInput(double Now)
+void ULMQTEComponent::BeginInput()
 {
+    if (RhythmSequencePlayer.IsExplicitlyNull())
+        InputStartTime = FPlatformTime::Seconds();
     PressCount = 0;
     InputProgress = 0.0f;
     bDragging = false;
     bMustRelease = HeldInputs.Contains(Config.InputTag);
-    Deadline = Now + static_cast<double>(Config.TimeLimit);
     bActive = true;
     SetComponentTickEnabled(true);
 }
@@ -142,7 +169,10 @@ int32 ULMQTEComponent::GetActiveRequestId() const
 float ULMQTEComponent::GetRemainingRatio() const
 {
     if (!bActive) return 0.0f;
-    return static_cast<float>(FMath::Clamp((Deadline - FPlatformTime::Seconds()) / static_cast<double>(Config.TimeLimit), 0.0, 1.0));
+    if (RhythmChart.TotalNotes)
+        return static_cast<float>(FMath::Clamp(1.0 - GetRhythmTime() / RhythmChart.Duration, 0.0, 1.0));
+    const double Deadline = InputStartTime + Config.TimeLimit;
+    return static_cast<float>(FMath::Clamp((Deadline - FPlatformTime::Seconds()) / Config.TimeLimit, 0.0, 1.0));
 }
 
 // 위젯이 별도 횟수나 위치 판정을 보관하지 않도록 진행도만 제공한다.
@@ -160,7 +190,18 @@ bool ULMQTEComponent::CheckRequest()
         FinishQTE(ELMQTEResult::Cancelled);
         return true;
     }
-    if (FPlatformTime::Seconds() >= Deadline)
+    if (RhythmChart.TotalNotes)
+    {
+        // 지정한 재생기의 수명과 자연 종료는 카메라 매니저가, 독립 실행의 마감은 실제 시계가 정한다.
+        if (RhythmSequencePlayer.IsStale() || !IsValid(ActiveWidget) || !ActiveWidget->IsInViewport())
+            FinishQTE(ELMQTEResult::Cancelled);
+        else if (RhythmSequencePlayer.IsExplicitlyNull() && GetRhythmTime() > RhythmChart.Duration)
+            FinishQTE(ELMQTEResult::Success);
+        else
+            return false;
+        return true;
+    }
+    if (FPlatformTime::Seconds() >= InputStartTime + Config.TimeLimit)
     {
         FinishQTE(ELMQTEResult::Failed);
         return true;
@@ -278,6 +319,7 @@ void ULMQTEComponent::CancelQTE(int32 RequestId)
 void ULMQTEComponent::ResetInputState()
 {
     HeldInputs.Reset();
+    HeldPhysicalKeys.Reset();
     if (bStarting)
     {
         bStartCancelled = true;
@@ -287,13 +329,18 @@ void ULMQTEComponent::ResetInputState()
 }
 
 // 위젯 BP 콜백이 요청을 취소하면 뒤의 진행 알림을 보내지 않는다.
-void ULMQTEComponent::PublishProgress()
+void ULMQTEComponent::PublishProgress(const FKey& RhythmKey)
 {
     if (!bActive) return;
     const int32 ProgressRequestId = ActiveRequestId;
     const float RemainingRatio = GetRemainingRatio();
-    const float ProgressValue = InputProgress;
-    if (IsValid(ActiveWidget))
+    float ProgressValue = InputProgress;
+    if (RhythmChart.TotalNotes)
+    {
+        UpdateRhythm(GetRhythmTime(), RhythmKey);
+        ProgressValue = InputProgress;
+    }
+    else if (IsValid(ActiveWidget))
         ActiveWidget->UpdateQTE(RemainingRatio, ProgressValue);
     if (bActive && ActiveRequestId == ProgressRequestId)
         OnQTEProgress.Broadcast(ProgressRequestId, RemainingRatio, ProgressValue);
@@ -304,10 +351,14 @@ void ULMQTEComponent::FinishQTE(ELMQTEResult Result)
 {
     if (!bActive) return;
     const int32 FinishedRequestId = ActiveRequestId;
+    const int32 FinishedHits = RhythmChart.SuccessfulNotes;
+    const int32 FinishedNotes = RhythmChart.TotalNotes;
     bActive = false;
     bFinishing = true;
     ClearRequest();
     bFinishing = false;
+    if (FinishedNotes)
+        OnRhythmFinished.Broadcast(FinishedRequestId, Result, FinishedHits, FinishedNotes);
     OnQTEFinished.Broadcast(FinishedRequestId, Result);
 }
 
@@ -335,10 +386,12 @@ void ULMQTEComponent::ClearRequest()
     RequestOwner.Reset();
     InputOwner.Reset();
     Config = FLMQTEConfig();
+    RhythmChart = FLMRhythmQTEChart();
+    RhythmSequencePlayer.Reset();
     ActiveRequestId = INDEX_NONE;
     PressCount = 0;
     InputProgress = 0.0f;
-    Deadline = 0.0;
+    InputStartTime = 0.0;
     bDragging = false;
     bMustRelease = false;
 }
