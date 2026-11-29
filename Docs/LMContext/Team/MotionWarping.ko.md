@@ -37,6 +37,6 @@ PIE 콘솔에서 `a.MotionWarping.Debug 3`을 입력하면 `Skew Warp`의 타깃
 | 공격이 시작되지 않음 | `TryStartMelee`에 전달한 대상과 공격 클래스, 근접 사거리, 시야를 확인한다. |
 | 몽타주는 재생되는데 몸이 돌지 않음 | 보스 컴포넌트, 루트 모션 설정, 타깃 이름, 등록 시점과 Notify State 구간을 확인한다. |
 | 몸은 도는데 칼날이 비켜감 | 첫 타격 프레임에서 실제 칼날 궤적과 플레이어 위치를 비교한다. 일정한 각도 차이가 있으면 `Additional Rotation Offset`의 Yaw를 조정한다. |
-| 몸은 돌지만 검 피해가 들어가지 않음 | Hit Window와 공격 DA를 확인한다. 현재 스윕 Task는 본체 `GetMesh()`에서 소켓을 읽으므로, `LMSwordTraceStart/End`를 사용하려면 `WeaponMesh`의 소켓을 읽도록 연결해야 한다. |
+| 몸은 돌지만 검 피해가 들어가지 않음 | Hit Window와 공격 DA를 확인한다. 타격 판정은 본체 메시를 먼저 검사한다. 검 소켓이 `WeaponMesh`에 있다면 `LeaderPoseComponent`가 본체 메시를 가리키는지, 해당 타격창의 모든 시작·끝 소켓이 `WeaponMesh`에 있는지 확인한다. |
 
 [보스 시작 조건](../../../Source/Lumia/Private/LMCharacter/LMBossMonsterCharacter.cpp#L43) · [타격창과 공격 DA](../../../Source/Lumia/Private/LMCombat/LMAbilityTaskWeaponHitTrace.cpp#L55) · [스윕 소켓 조회](../../../Source/Lumia/Private/LMCombat/LMAbilityTaskWeaponHitTrace.cpp#L293)
