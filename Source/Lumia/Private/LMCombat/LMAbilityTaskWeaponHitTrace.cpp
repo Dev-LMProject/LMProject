@@ -17,6 +17,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMCombat/LMAnimNotifyStateAttackHitWindow.h"
 #include "LMCombat/LMAttackData.h"
@@ -24,37 +25,6 @@
 #include "LMInterface/LMBreakable.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "Templates/UnrealTemplate.h"
-
-namespace
-{
-    // 타격창의 모든 소켓 쌍을 한 메시에서 읽을 수 있는지 확인한다.
-    bool HasSocketPairs(const USkeletalMeshComponent& Mesh, TConstArrayView<FLMTraceSocketPair> SocketPairs)
-    {
-        for (const FLMTraceSocketPair& Pair : SocketPairs)
-        {
-            if (Pair.StartSocket == Pair.EndSocket || !Mesh.DoesSocketExist(Pair.StartSocket) || !Mesh.DoesSocketExist(Pair.EndSocket))
-                return false;
-        }
-
-        return true;
-    }
-
-    // 본체를 먼저 확인하고 같은 포즈를 따르는 무기 메시에서 소켓을 찾는다.
-    USkeletalMeshComponent* FindSocketMesh(const ALMBaseCharacter& Character, USkeletalMeshComponent& PoseMesh, TConstArrayView<FLMTraceSocketPair> SocketPairs)
-    {
-        if (HasSocketPairs(PoseMesh, SocketPairs))
-            return &PoseMesh;
-
-        const TInlineComponentArray<USkeletalMeshComponent*> Meshes(&Character);
-        for (USkeletalMeshComponent* Mesh : Meshes)
-        {
-            if (IsValid(Mesh) && Mesh->LeaderPoseComponent.Get() == &PoseMesh && HasSocketPairs(*Mesh, SocketPairs))
-                return Mesh;
-        }
-
-        return nullptr;
-    }
-}
 
 /** 입력만 보관하고 실제 검증과 이벤트 연결은 Activate에서 수행한다. */
 ULMAbilityTaskWeaponHitTrace* ULMAbilityTaskWeaponHitTrace::CreateWeaponHitTraceTask(UGameplayAbility* OwningAbility, UAnimMontage* InAttackMontage, ULMAttackData* InAttackData)
@@ -77,6 +47,9 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
     Super::Activate();
 
     AttackerCharacter = IsValid(Ability.Get()) ? Cast<ALMBaseCharacter>(Ability->GetAvatarActorFromActorInfo()) : nullptr;
+    // 타격 시점의 다른 공격에 귀속되지 않도록 시작할 때 실행 번호를 보관한다.
+    if (const ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(AttackerCharacter.Get()))
+        BossAttackRun = Boss->GetPatternRun(Ability->GetCurrentAbilitySpecHandle());
     AttackerMesh = AttackerCharacter.IsValid() ? AttackerCharacter->GetMesh() : nullptr;
     AttackerAnimInstance = AttackerMesh.IsValid() ? AttackerMesh->GetAnimInstance() : nullptr;
 
@@ -109,7 +82,7 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
         TConstArrayView<FLMTraceSocketPair> SocketPairs(WindowData->TraceSocketPairs);
         if (SocketPairs.IsEmpty()) SocketPairs = MakeArrayView(&DefaultPair, 1);
 
-        USkeletalMeshComponent* SocketMesh = FindSocketMesh(*AttackerCharacter.Get(), *AttackerMesh.Get(), SocketPairs);
+        USkeletalMeshComponent* SocketMesh = AttackerCharacter->FindTraceSocketMesh(SocketPairs);
         if (!SocketMesh)
         {
             StopTraceWithWarning(TEXT("Each socket pair needs distinct start and end sockets, and all pairs must be on the same body or pose follower mesh."));
@@ -591,7 +564,10 @@ bool ULMAbilityTaskWeaponHitTrace::TraceWeaponMovement(FLMWeaponHitWindowState& 
             Window.ProcessedReceivers.Add(TWeakObjectPtr<AActor>(Receiver));
 
             // HP를 직접 변경하지 않고 피격자의 공통 GAS 피해 처리에 맡긴다.
-            Receiver->ReceiveCombatDamage(Attacker, WindowData, Hit);
+            if (BossAttackRun > 0)
+                CastChecked<ALMBossMonsterCharacter>(Attacker)->ApplyPatternHit(BossAttackRun, Receiver, WindowData, Hit);
+            else
+                Receiver->ReceiveCombatDamage(Attacker, WindowData, Hit);
         }
     }
 
