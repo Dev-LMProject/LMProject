@@ -57,7 +57,7 @@ void SLMLeafLinkView::Construct(const FArguments& Args, const FTransform& Stand,
 			+ SVerticalBox::Slot().AutoHeight()
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1)[SNew(STextBlock).Text(LOCTEXT("Title", "끊어진 가지 잇기")).Font(FCoreStyle::GetDefaultFontStyle("Bold", 24))]
+				+ SHorizontalBox::Slot().FillWidth(1)[SNew(STextBlock).Text(LOCTEXT("Title", "잎맥 검사 · 같은 잎이 든 시료 찾기")).Font(FCoreStyle::GetDefaultFontStyle("Bold", 24))]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
 					SNew(SButton).IsFocusable(false).ContentPadding(FMargin(10, 4)).Text(LOCTEXT("Close", "닫기  (Esc)"))
@@ -68,7 +68,7 @@ void SLMLeafLinkView::Construct(const FArguments& Args, const FTransform& Stand,
 			+ SVerticalBox::Slot().AutoHeight()
 			[
 				SAssignNew(Hint, STextBlock).Justification(ETextJustify::Center).Font(FCoreStyle::GetDefaultFontStyle("Regular", 16))
-				.Text(LOCTEXT("Drag", "빛나는 원 하나를 잡고 다른 원까지 끌어 놓으세요."))
+				.Text(LOCTEXT("Drag", "빛나는 원에서 다른 원까지 끌어 잎맥을 이으세요.\n잎끝 세 곳까지 빛이 닿으면 보관함에서 같은 잎을 찾을 수 있어요."))
 			]
 		]
 	];
@@ -135,7 +135,7 @@ FReply SLMLeafLinkView::OnMouseButtonUp(const FGeometry& Area, const FPointerEve
 	if (bJoined)
 		OnJoined.ExecuteIfBound();
 	else
-		Hint->SetText(LOCTEXT("Retry", "아직 이어지지 않았어요. 다른 쪽 원 위에서 놓으세요."));
+		Hint->SetText(LOCTEXT("Retry", "잎맥이 아직 끊겨 있어요. 한쪽 원에서 시작해 반대쪽 원 안에서 놓으세요."));
 	return FReply::Handled().ReleaseMouseCapture();
 }
 

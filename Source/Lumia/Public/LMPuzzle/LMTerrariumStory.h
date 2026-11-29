@@ -24,9 +24,11 @@ public:
 	void PresentSample();
 	// 유효한 지원 기체 인증을 콘솔 입력 시점에 보여 준다.
 	void Certify();
+	// 틀린 순서는 콘솔에서 다시 볼 수 있다고 안내한다.
+	void RetryPlates();
 	// 차광판 동작에 맞춰 관측 조명과 공개 안내를 시작한다.
 	void StartReveal();
-	// 기존 E의 사전 요청에서 시료·출구를 처리하고 열람 가능한 기록은 Lore로 넘긴다.
+	// 시료 수령과 재배를 처리하고 열람 가능한 기록은 기존 Lore로 넘긴다.
 	UFUNCTION(BlueprintCallable, Category="Terrarium")
 	ELMInteractionRequestHandling RequestArchiveAccess(AActor* Device);
 protected:
@@ -48,9 +50,6 @@ private:
 	void SetArchivePage(int32 Page) const;
 	// 목표와 스토리 자막을 별도 줄에 표시한다.
 	void ShowLine(const FText& Message, bool bGoal = false);
-	// 이동 단말에서 확인할 남은 일과 완료 상태를 표시한다.
-	FText ExitGoal() const;
-	bool IsTravelReady() const;
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
 	TObjectPtr<UBoxComponent> Entrance;
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
@@ -73,11 +72,6 @@ private:
 	TObjectPtr<AActor> ArchiveAccess;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
 	TObjectPtr<AActor> SampleAccess;
-	UPROPERTY(EditInstanceOnly, Category="Archive")
-	TObjectPtr<AActor> ExitAccess;
-	// 기록을 읽은 뒤 이동 단말의 E로 열 목적지다.
-	UPROPERTY(EditInstanceOnly, Category="Travel")
-	TSoftObjectPtr<UWorld> NextMap;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TArray<TObjectPtr<ALight>> ObservationLights;
 	UPROPERTY(EditAnywhere, Category="Presentation")
