@@ -7,6 +7,9 @@
 
 class UBoxComponent;
 class ULMInteractionComponent;
+class ALMLeafScanner;
+class ALMTerrariumStory;
+class AStaticMeshActor;
 
 // 콘솔 BP가 배관 상태에 맞는 문구를 고른다.
 UENUM(BlueprintType)
@@ -47,8 +50,23 @@ protected:
 private:
 	enum class EPlatePhase : uint8 { Ready, Showing, Input, Done };
 
+	// 검사 결과에 따라 기존 콘솔과 시료함을 활성화한다.
+	void EnableConsole();
+
 	// 타이머가 순서대로 한 판씩 점등하고 마지막 소등 뒤 입력을 연다.
 	void PlayNextLight();
+
+	// 밸브 옆 수면에 현재 높이와 새 목표를 넘겨 방향 전환을 이어 간다.
+	void ChangeWater(int32 WaterIndex, bool bFilling) const;
+
+	UPROPERTY(EditInstanceOnly, Category="Terrarium", meta=(ToolTip="Water meshes in filter-valve, return-valve order"))
+	TArray<TObjectPtr<AStaticMeshActor>> ValveWater;
+
+	UPROPERTY(EditInstanceOnly, Category="Terrarium")
+	TObjectPtr<ALMLeafScanner> LeafScanner;
+
+	UPROPERTY(EditInstanceOnly, Category="Terrarium")
+	TObjectPtr<ALMTerrariumStory> Story;
 
 	UPROPERTY(EditInstanceOnly, Category="Terrarium")
 	TArray<TObjectPtr<AActor>> PlateOrder;

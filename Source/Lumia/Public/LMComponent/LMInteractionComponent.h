@@ -54,6 +54,8 @@ public:
 
     // 숨겨진 후보도 태그가 맞게 바뀌면 HUD가 다시 표시할 수 있게 알린다.
     FLMInteractionTagsChanged InteractionTagsChanged;
+    // 기존 기록 UI가 실제로 열렸을 때만 기록 획득 장치에 알린다.
+    FSimpleMulticastDelegate OnLoreOpened;
 
     // 요청 태그가 비어 있지 않고 대상의 태그에 모두 포함되는지 반환한다.
     bool MatchesInteractionTags(const FGameplayTagContainer& ActionTags) const;
