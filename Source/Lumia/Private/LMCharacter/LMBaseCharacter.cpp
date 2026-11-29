@@ -19,6 +19,7 @@
 #include "LMCombat/LMDodgeAbility.h"
 #include "Misc/MemStack.h"
 #include "MotionWarpingComponent.h"
+#include "RootMotionModifier.h"
 
 /** 공통 GAS 연결을 관리할 캐릭터 기반을 생성한다. */
 /** 모든 캡슐형 전투 캐릭터가 같은 몸체 충돌 기본값을 사용하도록 한다. */
@@ -460,6 +461,83 @@ USkeletalMeshComponent* ALMBaseCharacter::FindTraceSocketMesh(TConstArrayView<FL
 			return Follower;
 	}
 	return nullptr;
+}
+
+// 기존 워핑 컴포넌트에 목표를 즉시 등록하고 이후의 루트 모션 갱신을 구독한다.
+bool ALMBaseCharacter::FollowWarpTarget(FName _TrackedWarpTargetName, AActor* _WarpAimActor, FVector _WarpContactOffset)
+{
+	UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>();
+	if (!Warping || _TrackedWarpTargetName.IsNone() || !IsValid(_WarpAimActor) || _WarpAimActor->IsActorBeingDestroyed() || _WarpContactOffset.ContainsNaN())
+		return false;
+
+	// 이전 이름의 목표는 마지막 위치에 남아 진행 중인 다른 워프도 계속 사용할 수 있다.
+	TrackedWarpTargetName = _TrackedWarpTargetName;
+	WarpAimActor = _WarpAimActor;
+	WarpContactOffset = _WarpContactOffset;
+	Warping->OnPreUpdate.AddUniqueDynamic(this, &ThisClass::RefreshWarpTarget);
+	RefreshWarpTarget(Warping);
+	return true;
+}
+
+// 대상의 중심에서 수평 조준 회전으로 돌린 접촉 오프셋을 빼서 발 기준 목표를 구한다.
+void ALMBaseCharacter::RefreshWarpTarget(UMotionWarpingComponent* Warping)
+{
+	if (TrackedWarpTargetName.IsNone()) return;
+	const AActor* AimActor = WarpAimActor.Get();
+	if (!IsValid(AimActor) || AimActor->IsActorBeingDestroyed())
+	{
+		// 사라진 대상을 향해 이동하지 않게 엔진에서 목표도 제거한다.
+		Warping->RemoveWarpTarget(TrackedWarpTargetName);
+		TrackedWarpTargetName = NAME_None;
+		WarpAimActor.Reset();
+		Warping->OnPreUpdate.RemoveDynamic(this, &ThisClass::RefreshWarpTarget);
+		return;
+	}
+
+	const FVector TargetLocation = AimActor->GetActorLocation();
+	const FVector LocalDirection = GetActorTransform().InverseTransformPosition(TargetLocation).GetSafeNormal2D();
+	const FRotator Facing(0.0, GetActorTransform().TransformRotation(LocalDirection.Rotation().Quaternion()).Rotator().Yaw, 0.0);
+	Warping->AddOrUpdateWarpTargetFromTransform(TrackedWarpTargetName, FTransform(Facing, TargetLocation - Facing.RotateVector(WarpContactOffset)));
+}
+
+// 타격이나 발사가 확정된 순간 한 번 더 조준하고 월드에 등록된 마지막 목표를 유지한다.
+void ALMBaseCharacter::LockWarpTarget(FName TargetName)
+{
+	if (TargetName.IsNone() || TargetName != TrackedWarpTargetName) return;
+	if (UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>())
+	{
+		RefreshWarpTarget(Warping);
+		Warping->OnPreUpdate.RemoveDynamic(this, &ThisClass::RefreshWarpTarget);
+	}
+	TrackedWarpTargetName = NAME_None;
+	WarpAimActor.Reset();
+}
+
+// 회전 정책을 바꾸지 않고 현재 재생의 유효한 회전 워프에만 수평 회전을 맡긴다.
+void ALMBaseCharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
+{
+	const FAnimMontageInstance* Playing = bUseControllerRotationYaw ? GetRootMotionAnimMontageInstance() : nullptr;
+	if (Playing && Playing->IsActive() && Playing->IsPlaying() && !Playing->IsRootMotionDisabled())
+	{
+		if (const UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>())
+		{
+			for (const URootMotionModifier* Modifier : Warping->GetModifiers())
+			{
+				const URootMotionModifier_Warp* Warp = Cast<URootMotionModifier_Warp>(Modifier);
+				if (!Warp || !Warp->bWarpRotation || Warp->GetState() != ERootMotionModifierState::Active || Warp->GetAnimation() != Playing->Montage)
+					continue;
+
+				// 종료·섹션 이동 뒤 컴포넌트에 잠시 남은 modifier는 현재 입력을 막지 않는다.
+				const FMotionWarpingTarget* Target = Warping->FindWarpTarget(Warp->WarpTargetName);
+				if (Target && !Target->bWarpingPaused && !Target->bRootMotionPaused && FMath::IsWithin(Playing->GetPosition(), Warp->StartTime, Warp->EndTime))
+				{
+					NewControlRotation.Yaw = GetActorRotation().Yaw;
+					break;
+				}
+			}
+		}
+	}
+	Super::FaceRotation(NewControlRotation, DeltaTime);
 }
 
 // 실제 소켓 쌍의 접촉점을 샘플링하고 워프 종료 시점의 캡슐 발 좌표계로 변환한다.
