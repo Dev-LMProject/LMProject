@@ -1313,7 +1313,7 @@ FText ALMPlayerController::GetQTEInputText(FGameplayTag InputTag) const
 	{
 		if (Binding.InputTag != InputTag || !Binding.InputAction) continue;
 		const TArray<FKey> Keys = InputSystem->QueryKeysMappedToAction(Binding.InputAction);
-		if (!Keys.IsEmpty()) return Keys[0].GetDisplayName();
+		if (!Keys.IsEmpty()) return Keys[0].GetDisplayName(false);
 	}
 	return FText::GetEmpty();
 }
