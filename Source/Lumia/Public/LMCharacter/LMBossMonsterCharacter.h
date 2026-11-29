@@ -32,6 +32,9 @@ public:
 	// 시길룸의 전투 컴포넌트와 기본 진영을 설정한다.
 	ALMBossMonsterCharacter();
 
+	// 이동 가능한 보스에 StateTree가 선택한 보행 또는 추격 속도를 적용한다.
+	bool TrySetApproachSpeed(bool bChase);
+
 	// 공격을 시작하면 실행 번호를 반환하고, 시작할 수 없으면 0을 반환한다.
 	UFUNCTION(BlueprintCallable, Category = "LM|Boss")
 	int64 TryStartMelee(ALMPlayerCharacter* _TargetPlayer, TSubclassOf<ULMAttackAbility> _AttackClass);
@@ -61,6 +64,12 @@ public:
 protected:
 	// 시길룸을 ASC에 연결하고 공격 세트를 부여한다.
 	virtual void BeginPlay() override;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Movement", meta = (ClampMin = "1", Units = "cm/s"))
+	float WalkSpeed = 300.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Movement", meta = (ClampMin = "1", Units = "cm/s"))
+	float ChaseSpeed = 600.0f;
 
 	// 실행 중인 공격과 이 몸체가 부여한 능력을 정리한다.
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

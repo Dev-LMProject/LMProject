@@ -4,6 +4,7 @@
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "GameplayAbilitySpec.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
@@ -24,6 +25,7 @@ void ALMBossMonsterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	InitializeAbilitySystem(this, BossASC.Get());
+	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	if (!HasAuthority()) return;
 
 	// 몸체의 속성이 연결되고 공격 세트가 지정된 경우에만 전투를 시작한다.
@@ -37,6 +39,16 @@ void ALMBossMonsterCharacter::BeginPlay()
 	bCombatReady = !GrantedAttacks.Handles.IsEmpty();
 	if (bCombatReady)
 		OnCombatReady();
+}
+
+// 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.
+bool ALMBossMonsterCharacter::TrySetApproachSpeed(bool bChase)
+{
+	if (!HasAuthority() || !bCombatReady || ActiveAttack.IsValid() || !IsAliveForCombat()) return false;
+	if (IsMovementBlockedByAbilities() || IsMovementControlledByAbilities()) return false;
+
+	GetCharacterMovement()->MaxWalkSpeed = bChase ? ChaseSpeed : WalkSpeed;
+	return true;
 }
 
 // 실제 공격 거리와 시야를 확인하고 시길룸의 공격 세트에서 요청한 능력을 시작한다.

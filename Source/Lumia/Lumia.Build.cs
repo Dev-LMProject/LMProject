@@ -30,6 +30,8 @@ public class Lumia : ModuleRules
 			"AnimationLocomotionLibraryRuntime",
 			"MotionWarping",
 			"AIModule",
+			"StateTreeModule",
+			"GameplayStateTreeModule",
 			"NavigationSystem",
 			"Niagara"
 		});
