@@ -232,7 +232,7 @@ void ALMBossMonsterCharacter::EnterPhaseTwo()
 	bInPhaseBreak = false;
 	// 카메라 종료·입력 잠금 해제 콜백에서도 첫 체력 전환을 다시 시작할 수 없게 한다.
 	bInPhaseTwo = true;
-	LastPhaseOneRun = MeleeRun;
+	LastDiscardedRun = MeleeRun;
 	ClearPhasePrompt();
 	if (!bCombatReady || IsActorBeingDestroyed() || !GetWorld() || GetWorld()->bIsTearingDown) return;
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
@@ -240,7 +240,7 @@ void ALMBossMonsterCharacter::EnterPhaseTwo()
 	BossAttributes->StartNewLife(FMath::RoundToInt(BossAttributes->GetMaxHealth()));
 	if (IsActorBeingDestroyed() || !GetWorld() || GetWorld()->bIsTearingDown) return;
 	OnPhaseTwoStarted();
-	if (!bCombatReady || IsActorBeingDestroyed() || !EncounterPlayer.IsValid() || !EncounterPlayer->IsAliveForCombat()) return;
+	if (!bCombatReady || IsActorBeingDestroyed() || IsPatternTestMode() || !EncounterPlayer.IsValid() || !EncounterPlayer->IsAliveForCombat()) return;
 	if (const AAIController* AI = Cast<AAIController>(GetController()))
 	{
 		if (UBrainComponent* Brain = AI->FindComponentByClass<UBrainComponent>(); Brain && !Brain->IsRunning())

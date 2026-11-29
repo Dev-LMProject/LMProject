@@ -5,12 +5,39 @@
 #include "Editor.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "InputCoreTypes.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
+#include "LMCharacter/LMPlayerCharacter.h"
 #include "LMPlayTest/LMPlayTestMenu.h"
 #include "Widgets/SViewport.h"
+
+// 테스트 중인 보스, 플레이어와 교전 중인 보스, 가까운 보스 순으로 현재 세션의 대상을 찾는다.
+static ALMBossMonsterCharacter* FindTestBoss(ALMPlayerCharacter* Player)
+{
+    if (!IsValid(Player)) return nullptr;
+    ALMBossMonsterCharacter* Best = nullptr;
+    bool bBestEngaged = false;
+    double BestDistance = TNumericLimits<double>::Max();
+    for (ALMBossMonsterCharacter* Boss : TActorRange<ALMBossMonsterCharacter>(Player->GetWorld()))
+    {
+        if (!IsValid(Boss)) continue;
+        if (Boss->IsPatternTestMode()) return Boss;
+        if (!Boss->bCombatReady || !Boss->IsAliveForCombat()) continue;
+        const bool bEngaged = Boss->GetEncounterTarget() == Player;
+        const double Distance = Boss->GetSquaredDistanceTo(Player);
+        if ((bEngaged && !bBestEngaged) || (bEngaged == bBestEngaged && Distance < BestDistance))
+        {
+            Best = Boss;
+            bBestEngaged = bEngaged;
+            BestDistance = Distance;
+        }
+    }
+    return Best;
+}
 
 // 에디터 모듈의 수명에 맞춰 입력 처리와 PIE 종료 알림을 등록한다.
 void FLMPlayTestTools::Start()
@@ -102,7 +129,8 @@ bool FLMPlayTestTools::OpenMenu()
     MenuPlayer = OpeningPlayer;
     MenuViewport = OpeningViewport;
     bMouseCursorBeforeMenu = OpeningPlayer->bShowMouseCursor;
-    Menu = SNew(SLMPlayTestMenu).AbilitySystem(PlayerTags).OnClose(this, &FLMPlayTestTools::CloseMenu);
+    ALMPlayerCharacter* Player = Cast<ALMPlayerCharacter>(OpeningPlayer->GetPawn());
+    Menu = SNew(SLMPlayTestMenu).AbilitySystem(PlayerTags).Boss(FindTestBoss(Player)).Player(Player).OnClose(this, &FLMPlayTestTools::CloseMenu);
     OpeningViewport->AddViewportWidgetContent(Menu.ToSharedRef(), 100);
 
     // UIOnly를 사용해 스위치를 누르는 클릭이나 이동 키가 게임에도 적용되는 것을 막는다.

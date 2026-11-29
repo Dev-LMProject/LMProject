@@ -2,6 +2,8 @@
 
 #include "AIController.h"
 #include "Components/StateTreeComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameplayAbilitySpec.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMBossAttackPattern.h"
@@ -11,6 +13,66 @@
 #include "StateTreeEvents.h"
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(BossUltimateReadyEvent, "LM.Event.Boss.UltimateReady");
+
+// 조준에 쓰는 테스트 대상이 전투 박스에서 받은 원래 대상을 덮어쓰지 않게 한다.
+ALMPlayerCharacter* ALMBossMonsterCharacter::ResolveCombatTarget(ALMPlayerCharacter* Player, bool& bTrackPlayer)
+{
+	EncounterPlayer = Player;
+	bTrackPlayer = !IsPatternTestMode() && !bInPhaseBreak && (!IsValid(Player) || Player->IsAliveForCombat());
+	return IsPatternTestMode() ? PatternTestPlayer.Get() : Player;
+}
+
+// 빙의나 전투 준비 알림에는 수동 조준 대상 대신 박스가 전달한 대상을 다시 쓴다.
+ALMPlayerCharacter* ALMBossMonsterCharacter::GetEncounterTarget() const
+{
+	return EncounterPlayer.Get();
+}
+
+// 이 보스가 부여한 핸들을 읽어 자산의 패턴 구성이 바뀌면 메뉴에도 반영한다.
+TArray<TSubclassOf<ULMAttackAbility>> ALMBossMonsterCharacter::GetAssignedAttackPatterns() const
+{
+	TArray<TSubclassOf<ULMAttackAbility>> Patterns;
+	if (!IsValid(BossASC)) return Patterns;
+	for (const FGameplayAbilitySpecHandle Handle : GrantedAttacks.Handles)
+	{
+		const FGameplayAbilitySpec* Spec = BossASC->FindAbilitySpecFromHandle(Handle);
+		if (Spec && Spec->Ability && Spec->Ability->IsA<ULMAttackAbility>())
+			Patterns.AddUnique(Spec->Ability->GetClass());
+	}
+	return Patterns;
+}
+
+// 전환 경계에서 길찾기와 진행 중인 시전을 끝낸 뒤 BP에 원래 대상 또는 테스트 대상을 반영한다.
+void ALMBossMonsterCharacter::SetPatternTestPlayer(ALMPlayerCharacter* Player)
+{
+	if (!HasAuthority() || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return;
+	if (Player && (!IsValid(Player) || Player->GetWorld() != GetWorld())) return;
+	if (Player ? PatternTestPlayer.Get() == Player : !IsPatternTestMode()) return;
+
+	PatternTestPlayer = Player;
+	LastDiscardedRun = MeleeRun;
+	UncreditedNormals.Reset();
+	SelectedAttack = nullptr;
+	if (AAIController* AI = Cast<AAIController>(GetController()))
+	{
+		if (UBrainComponent* Brain = AI->FindComponentByClass<UBrainComponent>(); Brain && Brain->IsRunning())
+			Brain->StopLogic(TEXT("Boss pattern test"));
+		AI->StopMovement();
+		AI->ClearFocus(EAIFocusPriority::Gameplay);
+	}
+	StopMelee(MeleeRun);
+	GetCharacterMovement()->StopMovementImmediately();
+	OnCombatReady();
+}
+
+// 버튼으로 고른 패턴은 페이즈나 거리 추첨 없이 현재 PIE 플레이어에게 정확히 한 번 요청한다.
+bool ALMBossMonsterCharacter::PlayTestPattern(ALMPlayerCharacter* Player, TSubclassOf<ULMAttackAbility> AttackClass)
+{
+	if (!IsPatternTestMode() || !IsValid(Player) || Player->GetWorld() != GetWorld()) return false;
+	if (PatternTestPlayer.Get() != Player)
+		SetPatternTestPlayer(Player);
+	return StartMelee(Player, AttackClass, true) > 0;
+}
 
 // 이번 보스가 직접 부여한 능력 중 지금 시작할 수 있는 하나를 찾는다.
 FGameplayAbilitySpecHandle ALMBossMonsterCharacter::FindReadyAttack(TSubclassOf<ULMAttackAbility> AttackClass) const
@@ -29,6 +91,7 @@ FGameplayAbilitySpecHandle ALMBossMonsterCharacter::FindReadyAttack(TSubclassOf<
 // 최초 영역 진입 뒤에만 대상을 보관하고, 예약 궁극기와 거리별 일반기를 순서대로 검사한다.
 bool ALMBossMonsterCharacter::SelectAttackPattern(ALMPlayerCharacter* _TargetPlayer, const TArray<FLMBossAttackPattern>& NormalPatterns, TSubclassOf<ULMAttackAbility> UltimateClass)
 {
+	if (IsPatternTestMode()) return false;
 	SelectedAttack = nullptr;
 	if (!HasAuthority() || !IsValid(_TargetPlayer) || !bCombatReady || bInPhaseBreak) return false;
 	EncounterPlayer = _TargetPlayer;
@@ -76,6 +139,8 @@ void ALMBossMonsterCharacter::OnPatternMontageStarted(FGameplayAbilitySpecHandle
 {
 	if (Handle != ActiveAttack || !Handle.IsValid() || bPatternStarted || !SelectedAttack || SelectedAttack != AttackClass) return;
 	bPatternStarted = true;
+	// 수동 시전은 피해를 처리하되 자동 패턴의 연속 사용 제한과 궁극기 예약을 소비하지 않는다.
+	if (IsPatternTestMode()) return;
 	LastCastAttack = AttackClass;
 	if (AttackClass == PhaseUltimate)
 	{
@@ -97,8 +162,8 @@ int64 ALMBossMonsterCharacter::GetPatternRun(FGameplayAbilitySpecHandle Handle) 
 // 동기 GAS 피해 처리 중에만 원래 시전 번호를 전달하고, 중첩 타격 뒤에는 이전 번호를 복원한다.
 void ALMBossMonsterCharacter::ApplyPatternHit(int64 Run, ALMBaseCharacter* Receiver, const ULMAttackData* AttackData, const FHitResult& Hit)
 {
-	// 전환 전 시전한 지연 타격은 두 번째 체력에서 피해를 주지 않는다.
-	if (!IsValid(Receiver) || !bCombatReady || bInPhaseBreak || Run <= LastPhaseOneRun) return;
+	// 페이즈나 테스트 모드를 전환하기 전 시전한 지연 타격은 새 전투에 넘기지 않는다.
+	if (!IsValid(Receiver) || !bCombatReady || bInPhaseBreak || Run <= LastDiscardedRun) return;
 	TGuardValue<int64> HitScope(DamageRun, Run);
 	Receiver->ReceiveCombatDamage(this, AttackData, Hit);
 }
