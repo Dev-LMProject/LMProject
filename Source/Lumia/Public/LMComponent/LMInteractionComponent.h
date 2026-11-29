@@ -54,6 +54,8 @@ public:
 
     // 숨겨진 후보도 태그가 맞게 바뀌면 HUD가 다시 표시할 수 있게 알린다.
     FLMInteractionTagsChanged InteractionTagsChanged;
+    // 기존 기록 UI가 실제로 열렸을 때만 기록 획득 장치에 알린다.
+    FSimpleMulticastDelegate OnLoreOpened;
 
     // 요청 태그가 비어 있지 않고 대상의 태그에 모두 포함되는지 반환한다.
     bool MatchesInteractionTags(const FGameplayTagContainer& ActionTags) const;
@@ -89,6 +91,10 @@ public:
 	// 스캔 시 이 대상의 강조 색상을 고르는 번호이며, 0이면 LMScanComponent의 기본 스캔 번호를 사용한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction|Scan", meta = (ClampMin = "0", ClampMax = "255"))
 	int32 ScanColorId = 0;
+
+	// 같은 장치의 단서로 함께 강조할 레벨 액터. 하위 액터까지 탐색하지 않는다.
+	UPROPERTY(EditInstanceOnly, Category = "Interaction|Scan")
+	TObjectPtr<AActor> ScanClueActor;
 	
 	// 플레이어가 가까이 갔을 때 상호작용 목록에 표시할 이름이다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|UI")

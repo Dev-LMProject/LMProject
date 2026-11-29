@@ -38,10 +38,20 @@ bool ULMScanComponent::StartScan()
 	{
 		return false;
 	}
+	TMap<AActor*, int32> Highlights;
 	for (AActor* Target : Targets)
 	{
-		HighlightActor(Target);
+		const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
+		if (!IsValid(Interaction) || Target->IsHidden()) continue;
+		const int32 Stencil = FMath::IsWithinInclusive(Interaction->ScanColorId, 1, 255)
+			? Interaction->ScanColorId : ScanStencilValue;
+		Highlights.Add(Target, Stencil);
+		AActor* Clue = Interaction->ScanClueActor;
+		if (IsValid(Clue) && !Clue->IsHidden() && Clue->GetLevel() == Target->GetLevel())
+			Highlights.FindOrAdd(Clue, Stencil);
 	}
+	for (const auto& Pair : Highlights)
+		HighlightActor(Pair.Key, Pair.Value);
 
 	bIsScanning = true;
 	SetComponentTickEnabled(true);
@@ -133,25 +143,19 @@ TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 	return Targets;
 }
 
-void ULMScanComponent::HighlightActor(AActor* Target)
+void ULMScanComponent::HighlightActor(AActor* Target, int32 Stencil)
 {
 	if (!IsValid(Target))
 	{
 		return;
 	}
 	
-	// 장치에 색 번호가 지정되어 있으면 그 값을 쓰고, 나머지는 기존 스캔 색을 쓴다.
-	const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
-	int32 TargetStencilValue = ScanStencilValue;
-	if (IsValid(Interaction) && Interaction->ScanColorId >= 1 && Interaction->ScanColorId <= 255)
-		TargetStencilValue = Interaction->ScanColorId;
-
 	TArray<UMeshComponent*> Meshes;
 	Target->GetComponents<UMeshComponent>(Meshes);
 
 	for (UMeshComponent* Mesh : Meshes)
 	{
-		if (!IsValid(Mesh) ||
+		if (!IsValid(Mesh) || !Mesh->IsVisible() || Mesh->bHiddenInGame ||
 			(!Mesh->IsA<UStaticMeshComponent>() &&
 			 !Mesh->IsA<USkeletalMeshComponent>()))
 		{
@@ -168,7 +172,7 @@ void ULMScanComponent::HighlightActor(AActor* Target)
 
 		Mesh->SetCustomDepthStencilWriteMask(ERendererStencilMask::ERSM_Default);
 		// 이번 대상에 선택된 스캔 색상 번호를 메시에 적용한다.
-		Mesh->SetCustomDepthStencilValue(TargetStencilValue);
+		Mesh->SetCustomDepthStencilValue(Stencil);
 		Mesh->SetRenderCustomDepth(true);
 	}
 }

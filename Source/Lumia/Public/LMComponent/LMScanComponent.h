@@ -52,7 +52,7 @@ private:
 	TArray<AActor*> CollectScanTargets() const;
 	TArray<FLMScanMeshState> SavedMeshStates;
 
-	void HighlightActor(AActor* Target);
+	void HighlightActor(AActor* Target, int32 Stencil);
 	void RestoreHighlights();
 	
 	TWeakObjectPtr<ULMPostProcessCameraModifier> PostProcessModifier;
