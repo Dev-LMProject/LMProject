@@ -1,12 +1,16 @@
 #include "LMPlayTest/LMPlayTestMenu.h"
 
 #include "AbilitySystemComponent.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
+#include "LMCharacter/LMPlayerCharacter.h"
+#include "LMCombat/LMAttackAbility.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -63,12 +67,80 @@ void SLMPlayTestMenu::Construct(const FArguments& InArgs)
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
                     [
+                        MakeBossSection(InArgs._Boss, InArgs._Player)
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
+                    [
                         SNew(STextBlock).Text(LOCTEXT("Session", "설정은 현재 PIE 세션에 적용됩니다."))
                     ]
                 ]
             ]
         ]
     ];
+}
+
+// 모드는 보스가 보관해 메뉴를 닫아도 유지하고, 시전이 성공하면 즉시 게임 입력을 돌려준다.
+TSharedRef<SWidget> SLMPlayTestMenu::MakeBossSection(TWeakObjectPtr<ALMBossMonsterCharacter> Boss, TWeakObjectPtr<ALMPlayerCharacter> Player)
+{
+    TSharedRef<SVerticalBox> Section = SNew(SVerticalBox);
+    Section->AddSlot().AutoHeight()
+    [
+        SNew(STextBlock).Text(LOCTEXT("BossTitle", "보스 패턴 테스트")).Font(FAppStyle::GetFontStyle("BoldFont"))
+    ];
+    if (!Boss.IsValid() || !Player.IsValid())
+    {
+        Section->AddSlot().AutoHeight().Padding(0, 4)[SNew(STextBlock).Text(LOCTEXT("NoBoss", "현재 테스트할 보스가 없습니다."))];
+        return Section;
+    }
+
+    Section->AddSlot().AutoHeight().Padding(0, 4)
+    [
+        SNew(SCheckBox)
+        .IsEnabled_Lambda([Boss, Player]() { return Boss.IsValid() && Player.IsValid(); })
+        .IsChecked_Lambda([Boss]() { return Boss.IsValid() && Boss->IsPatternTestMode() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+        .OnCheckStateChanged_Lambda([this, Boss, Player](ECheckBoxState State)
+        {
+            if (Boss.IsValid() && Player.IsValid())
+                Boss->SetPatternTestPlayer(State == ECheckBoxState::Checked ? Player.Get() : nullptr);
+            PatternStatus = FText::GetEmpty();
+        })
+        [
+            SNew(STextBlock).Text(LOCTEXT("BossTestSwitch", "테스트 모드 (자동 추적·공격 중단)"))
+        ]
+    ];
+    TSharedRef<SScrollBox> List = SNew(SScrollBox);
+    Section->AddSlot().AutoHeight()[SNew(SBox).MaxDesiredHeight(190)[List]];
+    for (const TSubclassOf<ULMAttackAbility> Pattern : Boss->GetAssignedAttackPatterns())
+    {
+        FString Name = Pattern->GetName();
+        Name.RemoveFromEnd(TEXT("_C"));
+        if (Name.RemoveFromStart(TEXT("GA_LM_Boss")))
+        {
+            Name.RemoveFromStart(TEXT("_"));
+            Name.RemoveFromStart(TEXT("Attack"));
+            Name.RemoveFromStart(TEXT("_"));
+        }
+        List->AddSlot().Padding(0, 2)
+        [
+            SNew(SButton)
+            .Text(FText::Format(LOCTEXT("PlayPattern", "{0} 재생"), FText::FromString(FName::NameToDisplayString(Name, false))))
+            .IsEnabled_Lambda([Boss, Player]() { return Boss.IsValid() && Player.IsValid() && Boss->IsPatternTestMode() && Boss->bCombatReady && !Boss->bInPhaseBreak; })
+            .OnClicked_Lambda([this, Boss, Player, Pattern]()
+            {
+                if (Boss.IsValid() && Player.IsValid() && Boss->PlayTestPattern(Player.Get(), Pattern))
+                    OnClose.ExecuteIfBound();
+                else
+                    PatternStatus = LOCTEXT("UnavailablePattern", "지금은 시전할 수 없습니다. 진행 중인 동작과 플레이어 시야를 확인하세요.");
+                return FReply::Handled();
+            })
+        ];
+    }
+    Section->AddSlot().AutoHeight()
+    [
+        SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]() { return PatternStatus; })
+        .Visibility_Lambda([this]() { return PatternStatus.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+    ];
+    return Section;
 }
 
 // 자식 버튼이 처리하지 않은 배경 클릭은 게임 뷰포트까지 전달하지 않는다.

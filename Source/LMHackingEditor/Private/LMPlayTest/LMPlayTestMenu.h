@@ -6,6 +6,8 @@
 #include "Widgets/SCompoundWidget.h"
 
 class UAbilitySystemComponent;
+class ALMBossMonsterCharacter;
+class ALMPlayerCharacter;
 
 // 현재 PIE 플레이어의 공격과 Scan 해금 태그를 조작하는 화면이다.
 class SLMPlayTestMenu : public SCompoundWidget
@@ -13,6 +15,8 @@ class SLMPlayTestMenu : public SCompoundWidget
 public:
     SLATE_BEGIN_ARGS(SLMPlayTestMenu) {}
         SLATE_ARGUMENT(TWeakObjectPtr<UAbilitySystemComponent>, AbilitySystem)
+        SLATE_ARGUMENT(TWeakObjectPtr<ALMBossMonsterCharacter>, Boss)
+        SLATE_ARGUMENT(TWeakObjectPtr<ALMPlayerCharacter>, Player)
         SLATE_EVENT(FSimpleDelegate, OnClose)
     SLATE_END_ARGS()
 
@@ -29,6 +33,10 @@ private:
     // 태그의 현재 상태를 표시하고 해당 태그의 수량을 0 또는 1로 바꾼다.
     TSharedRef<SWidget> MakeUnlockSwitch(const FText& Label, const FText& Help, FGameplayTag UnlockTag);
 
+    // 현재 보스가 가진 패턴과 자동 전투를 멈추는 스위치를 만든다.
+    TSharedRef<SWidget> MakeBossSection(TWeakObjectPtr<ALMBossMonsterCharacter> Boss, TWeakObjectPtr<ALMPlayerCharacter> Player);
+
     TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
     FSimpleDelegate OnClose;
+    FText PatternStatus;
 };
