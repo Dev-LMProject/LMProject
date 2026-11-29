@@ -497,7 +497,14 @@ void ALMBaseCharacter::RefreshWarpTarget(UMotionWarpingComponent* Warping)
 	const FVector TargetLocation = AimActor->GetActorLocation();
 	const FVector LocalDirection = GetActorTransform().InverseTransformPosition(TargetLocation).GetSafeNormal2D();
 	const FRotator Facing(0.0, GetActorTransform().TransformRotation(LocalDirection.Rotation().Quaternion()).Rotator().Yaw, 0.0);
-	Warping->AddOrUpdateWarpTargetFromTransform(TrackedWarpTargetName, FTransform(Facing, TargetLocation - Facing.RotateVector(WarpContactOffset)));
+	FMotionWarpingTarget UpdatedTarget(TrackedWarpTargetName, FTransform(Facing, TargetLocation - Facing.RotateVector(WarpContactOffset)));
+	if (const FMotionWarpingTarget* ExistingTarget = Warping->FindWarpTarget(TrackedWarpTargetName))
+	{
+		// 추적 좌표가 바뀌어도 워핑과 루트 모션의 일시정지는 유지한다.
+		UpdatedTarget.bWarpingPaused = ExistingTarget->bWarpingPaused;
+		UpdatedTarget.bRootMotionPaused = ExistingTarget->bRootMotionPaused;
+	}
+	Warping->AddOrUpdateWarpTarget(UpdatedTarget);
 }
 
 // 타격이나 발사가 확정된 순간 한 번 더 조준하고 월드에 등록된 마지막 목표를 유지한다.
