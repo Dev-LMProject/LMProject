@@ -1,5 +1,6 @@
 ﻿#include "LMComponent/LMScanComponent.h"
 #include "LMComponent/LMInteractionComponent.h"
+#include "LMInterface/LMBreakable.h"
 #include "LMCamera/LMPostProcessCameraModifier.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -20,6 +21,7 @@ ULMScanComponent::ULMScanComponent()
 	// ...
 }
 
+// 범위 안의 장치와 단서를 한 번씩 강조하고 원래 렌더링 상태를 보관한다.
 bool ULMScanComponent::StartScan()
 {
 	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
@@ -38,10 +40,20 @@ bool ULMScanComponent::StartScan()
 	{
 		return false;
 	}
+	TMap<AActor*, int32> Highlights;
 	for (AActor* Target : Targets)
 	{
-		HighlightActor(Target);
+		if (Target->IsHidden()) continue;
+		const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
+		const int32 Stencil = IsValid(Interaction) && FMath::IsWithinInclusive(Interaction->ScanColorId, 1, 255)
+			? Interaction->ScanColorId : ScanStencilValue;
+		Highlights.Add(Target, Stencil);
+		AActor* Clue = IsValid(Interaction) ? Interaction->ScanClueActor.Get() : nullptr;
+		if (IsValid(Clue) && !Clue->IsHidden() && Clue->GetLevel() == Target->GetLevel())
+			Highlights.FindOrAdd(Clue, Stencil);
 	}
+	for (const auto& Pair : Highlights)
+		HighlightActor(Pair.Key, Pair.Value);
 
 	bIsScanning = true;
 	SetComponentTickEnabled(true);
@@ -90,6 +102,7 @@ void ULMScanComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 
 
+// 상호작용 센서, 밟기 영역, 아직 부술 수 있는 본체를 같은 반경에서 찾는다.
 TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 {
 	TArray<AActor*> Targets;
@@ -107,22 +120,28 @@ TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 	
 	FCollisionObjectQueryParams ObjectParams;
 	ObjectParams.AddObjectTypesToQuery(ECC_GameTraceChannel2);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(LMScan),false,OwnerActor);
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByObjectType(Overlaps,ScanOrigin,FQuat::Identity,ObjectParams,FCollisionShape::MakeSphere(ScanRadius),QueryParams);
 	
+	static const FName ScanTargetTag(TEXT("LMScanTarget"));
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		AActor* Target = Overlap.GetActor();
-
-		if (!IsValid(Target) || Target == OwnerActor)
+		const UPrimitiveComponent* HitBody = Overlap.GetComponent();
+		if (!IsValid(Target) || Target == OwnerActor || !IsValid(HitBody))
 		{
 			continue;
 		}
 
-		const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
-
-		if (!Interaction || Overlap.GetComponent() != Interaction->GetDetectionCollision())
+		if (HitBody->GetCollisionObjectType() == ECC_GameTraceChannel2)
+		{
+			const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
+			if (!IsValid(Interaction) || HitBody != Interaction->GetDetectionCollision()) continue;
+		}
+		// 발판은 지정된 밟기 영역, 파괴물은 아직 타격할 수 있는 본체만 스캔에 사용한다.
+		else if (!HitBody->ComponentHasTag(ScanTargetTag) && !ILMBreakable::IsHitBody(Target, HitBody, ECC_GameTraceChannel3))
 		{
 			continue;
 		}
@@ -133,25 +152,19 @@ TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 	return Targets;
 }
 
-void ULMScanComponent::HighlightActor(AActor* Target)
+void ULMScanComponent::HighlightActor(AActor* Target, int32 Stencil)
 {
 	if (!IsValid(Target))
 	{
 		return;
 	}
 	
-	// 장치에 색 번호가 지정되어 있으면 그 값을 쓰고, 나머지는 기존 스캔 색을 쓴다.
-	const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
-	int32 TargetStencilValue = ScanStencilValue;
-	if (IsValid(Interaction) && Interaction->ScanColorId >= 1 && Interaction->ScanColorId <= 255)
-		TargetStencilValue = Interaction->ScanColorId;
-
 	TArray<UMeshComponent*> Meshes;
 	Target->GetComponents<UMeshComponent>(Meshes);
 
 	for (UMeshComponent* Mesh : Meshes)
 	{
-		if (!IsValid(Mesh) ||
+		if (!IsValid(Mesh) || !Mesh->IsVisible() || Mesh->bHiddenInGame ||
 			(!Mesh->IsA<UStaticMeshComponent>() &&
 			 !Mesh->IsA<USkeletalMeshComponent>()))
 		{
@@ -168,7 +181,7 @@ void ULMScanComponent::HighlightActor(AActor* Target)
 
 		Mesh->SetCustomDepthStencilWriteMask(ERendererStencilMask::ERSM_Default);
 		// 이번 대상에 선택된 스캔 색상 번호를 메시에 적용한다.
-		Mesh->SetCustomDepthStencilValue(TargetStencilValue);
+		Mesh->SetCustomDepthStencilValue(Stencil);
 		Mesh->SetRenderCustomDepth(true);
 	}
 }

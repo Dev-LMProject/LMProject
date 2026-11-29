@@ -23,13 +23,15 @@ public class Lumia : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"InputCore",
+			"Slate",
 			"EnhancedInput",
 			"LevelSequence",
 			"MovieScene",
 			"AnimationLocomotionLibraryRuntime",
 			"MotionWarping",
 			"AIModule",
-			"NavigationSystem"
+			"NavigationSystem",
+			"Niagara"
 		});
 
 		if (Target.bBuildEditor)

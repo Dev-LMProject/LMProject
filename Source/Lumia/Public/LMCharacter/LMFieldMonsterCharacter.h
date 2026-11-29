@@ -4,6 +4,7 @@
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "LMCharacter/LMBaseCharacter.h"
 #include "GameplayAbilitySpecHandle.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "LMFieldMonsterCharacter.generated.h"
 
 class ALMPlayerCharacter;
@@ -29,6 +30,28 @@ class LUMIA_API ALMFieldMonsterCharacter : public ALMBaseCharacter
 	GENERATED_BODY()
 
 public:
+	// 전투 영역이 요청한 체력바 표시 여부를 현재 생존 상태와 함께 적용한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|UI")
+	void SetHealthVisible(bool _bShowHealth);
+
+	// 지정 엘리트에서만 플레이어의 일반 타격을 1 피해와 생존 하한으로 제한한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|SceneCombat")
+	void SetEliteFightRules(bool _bEliteFightRules);
+
+	// 지정 이벤트 상태에서만 같은 공격 DA의 이벤트 피해를 선택한다.
+	virtual float GetAttackDamage(const ULMAttackData* AttackData) const override;
+
+	// 지정 플레이어의 시연을 준비하거나 끝내며 같은 활성 요청은 타격 기록을 유지한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|SceneCombat")
+	bool SetSceneFight(ALMPlayerCharacter* _ScenePlayer, bool _bSceneFight);
+
+	// 지정 시연의 첫타와 결정타를 순서대로 한 번씩 기존 피해 경로에 적용한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|SceneCombat")
+	bool ApplySceneHit(ALMPlayerCharacter* _ScenePlayer, bool bFinalHit);
+
+	// 일반 엘리트 피해와 해당 Spec에만 표시된 시연 예외를 구분한다.
+	virtual float ChangeIncomingDamage(const FGameplayEffectSpec& DamageSpec, float RequestedDamage, float OldHealth, float MaximumHealth, bool& bAllowCritical) override;
+
 	/** 몬스터 ASC / 전투 속성 / 체력 표시 컴포넌트를 생성한다. */
 	ALMFieldMonsterCharacter();
 	
@@ -53,6 +76,21 @@ public:
 	// ASC 준비 여부와 구분하여 확정된 사망 상태를 반환한다.
 	// 준비되지 않은 몬스터를 사망한 몬스터로 취급하지 않는다.
 	FORCEINLINE bool IsDead() const{return bIsDead;}
+
+	// 충돌을 정리한 뒤 캐릭터 BP에 사망 후 처리를 한 번 전달한다.
+	UFUNCTION(BlueprintImplementableEvent, Category = "LM|Death")
+	void OnDeathStarted();
+
+	// 사망 모션을 마친 몸체를 지형과 접촉하는 레그돌로 전환한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Death")
+	void StartDeathPhysics();
+
+	// 방 복구 전에 생존 설정과 ASC가 준비되어 있는지 확인한다.
+	bool CanResetForRetry() const;
+
+	// 같은 몸체를 최초 지상 배치와 BP의 생존 설정으로 되돌린다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Retry")
+	bool ResetForRetry();
 	
 	FORCEINLINE bool IsHitReacting() const{return bIsHitReacting;}
 
@@ -81,6 +119,17 @@ public:
 	void FinishReturn();
 
 protected:
+	// 기존 캐릭터 갱신에서 사망한 몸체와 플레이어의 실제 접촉 부위만 민다.
+	virtual void Tick(float DeltaSeconds) override;
+
+	// 질량에 관계없이 접촉 부위에 더할 속도의 초당 증가량이다. 0이면 밀기만 끈다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death", meta = (ClampMin = "0.0", UIMin = "0.0"))
+	float DeadBodyPushForce = 2400.0f;
+
+	// 시연 첫타는 최대 HP의 이 비율을 깎되 최소 HP 1을 남긴다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|SceneCombat", meta = (ClampMin = "0.01", ClampMax = "1.0"))
+	float SceneHitDamageRatio = 0.5f;
+
 	// 일반 몬스터의 공격이 패링되면 경직과 후퇴를 연결한다.
 	virtual void ReceiveParryReaction(ALMBaseCharacter* Parrier) override;
 
@@ -149,6 +198,43 @@ protected:
 
 
 private:
+	// 천장 연출과 사망 처리가 바꾸기 전 인스턴스의 설정을 보관한다.
+	FTransform RetryPose;
+	FTransform AliveMeshPose;
+	FCollisionResponseContainer AliveCapsuleResponses;
+	FCollisionResponseContainer AliveMeshResponses;
+	ECollisionEnabled::Type AliveCapsuleCollision = ECollisionEnabled::NoCollision;
+	ECollisionEnabled::Type AliveMeshCollision = ECollisionEnabled::NoCollision;
+	ECollisionChannel AliveCapsuleType = ECC_Pawn;
+	ECollisionChannel AliveMeshType = ECC_WorldDynamic;
+	EVisibilityBasedAnimTickOption AliveAnimTick = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	EPhysicsTransformUpdateMode::Type AlivePhysicsMode = EPhysicsTransformUpdateMode::SimulationUpatesComponentTransform;
+	bool bRetryStateSaved = false;
+	bool bResettingForRetry = false;
+	bool bAliveCapsuleOverlap = false;
+	bool bAliveMeshOverlap = false;
+	bool bAliveCapsuleNavigation = false;
+	bool bAliveMeshNavigation = false;
+	bool bAliveMeshTick = false;
+	bool bAliveActorTick = false;
+	bool bAliveTarget = false;
+	bool bAliveDamage = false;
+
+	// 영역 밖에서는 체력이 갱신되어도 체력바를 다시 켜지 않는다.
+	bool bShowHealth = false;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	// UI를 실행하지 않고 기존 몬스터 사망 수신자를 연결하는 검사에만 사용한다.
+	friend class FLMEliteCombatDamageTest;
+#endif
+
+	TWeakObjectPtr<ALMPlayerCharacter> ScenePlayer;
+	bool bEliteFightRules = false;
+	bool bSceneFight = false;
+	bool bSceneFirstHitDone = false;
+	bool bSceneFinalHitDone = false;
+	bool bDeathPhysicsStarted = false;
+
 	/** 현재 HP 또는 최대 HP가 바뀌면 표시값을 갱신한다. */
 	void HandleHealthChanged(const FOnAttributeChangeData& Data);
 

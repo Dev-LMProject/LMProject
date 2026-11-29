@@ -1,11 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/AssetManagerTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMPlayerController.generated.h"
 
+class ULMQTEComponent;
+class ULMCombatEffectData;
+class USkeletalMeshComponent;
+struct FStreamableHandle;
+struct FLMDamageResult;
+class UUserWidget;
 class ULMInputConfig;
 class ULMScanComponent;
 class UInputAction;
@@ -38,8 +45,30 @@ class LUMIA_API ALMPlayerController : public APlayerController
 	GENERATED_BODY()
 	
 public:
+	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
+	void PlayHitEffect(const FLMDamageResult& Result);
+
+	// 미들 주먹의 기존 타격창에서 지정 손 소켓에 단발 효과를 붙인다.
+	void PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket);
 	// 플레이어 카메라 매니저 클래스를 지정한다.
 	ALMPlayerController();
+
+	// 모든 장면이 같은 QTE 판정과 입력을 사용하도록 반환한다.
+	UFUNCTION(BlueprintPure, Category = "LM|QTE")
+	ULMQTEComponent* GetQTEComponent() const;
+
+	// 실제 입력 매핑에 연결된 키 이름을 안내에 사용한다.
+	UFUNCTION(BlueprintPure, Category = "LM|QTE")
+	FText GetQTEInputText(FGameplayTag InputTag) const;
+
+	// 다른 조작 화면과 충돌 없이 QTE를 시작할 수 있는지 확인한다.
+	bool CanStartQTE() const;
+
+	// 이 요청이 사용할 이동·시점 잠금과 드래그 입력을 확보한다.
+	bool BeginQTEInput(bool bDrag, UUserWidget* Widget);
+
+	// QTE가 확보했던 입력 상태만 복원한다.
+	void EndQTEInput();
 	
 	/** UI 전환 등으로 중단된 능력 입력을 취소한다. */
 	UFUNCTION(BlueprintCallable, Category="LM|Input")
@@ -149,6 +178,21 @@ public:
 	void RefreshCubePanel(ALMCubeRoomPuzzle* Puzzle);
 
 protected:
+	// 플레이 중 동기 로드를 하지 않도록 시작 시 Combat 번들을 한 번 요청한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Effects")
+	FPrimaryAssetId CombatEffectId = FPrimaryAssetId(TEXT("LMCombatEffectData"), TEXT("DA_LM_RobotCombatEffects"));
+
+	// 비동기 로드가 끝난 공용 설정만 보관한다.
+	UPROPERTY(Transient)
+	TObjectPtr<ULMCombatEffectData> CombatEffects;
+
+	// 요청 수명과 월드 종료 정리를 현재 컨트롤러가 소유한다.
+	TSharedPtr<FStreamableHandle> CombatEffectLoad;
+	FPrimaryAssetId LoadedCombatEffectId;
+	double NextCriticalShakeTime = 0.0;
+
+	// 로드 실패는 전투 계산에 영향을 주지 않고 원인만 알린다.
+	void FinishLoadingCombatEffects();
 	// UserHUD를 생성하고 화면에 등록한다.
 	virtual void BeginPlay() override;
 
@@ -162,6 +206,13 @@ protected:
 	virtual void PostProcessInput(const float DeltaTime, const bool bGamePaused) override;
 	
 private:
+	UPROPERTY(VisibleAnywhere, Category = "LM|QTE")
+	TObjectPtr<ULMQTEComponent> QTEComponent;
+
+	bool bHasQTEInputState = false;
+	bool bQTEChangedInputMode = false;
+	bool bMouseCursorBeforeQTE = false;
+
 	// HUD의 선택을 이전 상호작용 액터로 이동한다.
 	void SelectPreviousInteractionTarget();
 	// HUD의 선택을 다음 상호작용 액터로 이동한다.

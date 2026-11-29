@@ -349,6 +349,8 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
 			R.bCanInteraction = false;
 			R.Failure = EInteractionFailure::ExecutionFailed;
 		}
+		else
+			OnLoreOpened.Broadcast();
 		return R;
 	}
 
