@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayEffectExtension.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCombat/LMAttackData.h"
 #include "LMPlayer/LMPlayerState.h"
 #include "LMGameplayTags/LMGameplayTags.h"
@@ -228,6 +229,12 @@ void ULMCombatAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCa
 	if (bAllowCritical)
 		SourceStats->UpdateCriticalCount(Result.bCritical);
 	SetHealth(NewHealth);
+	// 방어와 피해 보정을 모두 통과해 감소한 HP만 시길룸의 적중으로 확정한다.
+	if (bChargeHit)
+	{
+		if (ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(SourceBody))
+			Boss->RecordDamageDealt(DamageReceiver);
+	}
 
 	// 장갑 피해 1도 해금 뒤에는 충전한다. 치명타 참여 여부로 보상을 제한하지 않는다.
 	if (SourcePlayer.IsValid() && ChargeGain > 0.0f)

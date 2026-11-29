@@ -17,6 +17,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMCombat/LMAnimNotifyStateAttackHitWindow.h"
 #include "LMCombat/LMAttackData.h"
@@ -46,6 +47,9 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
     Super::Activate();
 
     AttackerCharacter = IsValid(Ability.Get()) ? Cast<ALMBaseCharacter>(Ability->GetAvatarActorFromActorInfo()) : nullptr;
+    // 타격 시점의 다른 공격에 귀속되지 않도록 시작할 때 실행 번호를 보관한다.
+    if (const ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(AttackerCharacter.Get()))
+        BossAttackRun = Boss->GetPatternRun(Ability->GetCurrentAbilitySpecHandle());
     AttackerMesh = AttackerCharacter.IsValid() ? AttackerCharacter->GetMesh() : nullptr;
     AttackerAnimInstance = AttackerMesh.IsValid() ? AttackerMesh->GetAnimInstance() : nullptr;
 
@@ -560,7 +564,10 @@ bool ULMAbilityTaskWeaponHitTrace::TraceWeaponMovement(FLMWeaponHitWindowState& 
             Window.ProcessedReceivers.Add(TWeakObjectPtr<AActor>(Receiver));
 
             // HP를 직접 변경하지 않고 피격자의 공통 GAS 피해 처리에 맡긴다.
-            Receiver->ReceiveCombatDamage(Attacker, WindowData, Hit);
+            if (BossAttackRun > 0)
+                CastChecked<ALMBossMonsterCharacter>(Attacker)->ApplyPatternHit(BossAttackRun, Receiver, WindowData, Hit);
+            else
+                Receiver->ReceiveCombatDamage(Attacker, WindowData, Hit);
         }
     }
 

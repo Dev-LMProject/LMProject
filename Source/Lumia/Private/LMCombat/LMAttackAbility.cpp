@@ -19,6 +19,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMCombat/LMAbilityTaskWeaponHitTrace.h"
 #include "LMCombat/LMAttackData.h"
@@ -233,6 +234,9 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 		{
 			ParryAnim = PlayingAnim;
 			ParryMontageId = PlayingInstance->GetInstanceID();
+			// 실제 재생이 확인된 보스 패턴만 소비하며 뒤이어 생성되는 트레이스에 시전 번호를 넘긴다.
+			if (ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(GetAttackCharacter()))
+				Boss->OnPatternMontageStarted(GetCurrentAbilitySpecHandle(), GetClass());
 		}
 	}
 

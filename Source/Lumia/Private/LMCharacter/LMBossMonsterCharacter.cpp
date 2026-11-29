@@ -4,8 +4,8 @@
 #include "AIController.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimStateMachineTypes.h"
+#include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "GameplayAbilitySpec.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
@@ -13,6 +13,8 @@
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "TimerManager.h"
+#include "LMUI/LMQTEWidget.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -26,6 +28,8 @@ namespace
 ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 {
 	CombatTeam = ELMCombatTeam::Enemy;
+	static ConstructorHelpers::FClassFinder<ULMQTEWidget> PressWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEPress"));
+	PhasePressWidget = PressWidget.Class;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	BossASC = CreateDefaultSubobject<ULMAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	BossASC->SetIsReplicated(false);
@@ -57,7 +61,7 @@ void ALMBossMonsterCharacter::BeginPlay()
 // 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.
 bool ALMBossMonsterCharacter::TrySetApproachSpeed(bool bChase)
 {
-	if (!HasAuthority() || !bCombatReady || ActiveAttack.IsValid() || !IsAliveForCombat()) return false;
+	if (!HasAuthority() || !bCombatReady || bInPhaseBreak || ActiveAttack.IsValid() || !IsAliveForCombat()) return false;
 	if (IsMovementBlockedByAbilities() || IsMovementControlledByAbilities()) return false;
 
 	GetCharacterMovement()->MaxWalkSpeed = bChase ? ChaseSpeed : WalkSpeed;
@@ -70,11 +74,41 @@ void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepl
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (bHealthDepleted)
 	{
-		// 첫 HP 소진은 페이즈 전환 담당자가 처리하도록 전투 반응만 닫는다.
+		// 첫 체력은 페이즈 전환, 두 번째 체력은 사망으로 처리한다.
 		if (Anim)
 			Anim->ClearTransitionEvents(BossHitEvent);
-		EndParryGroggy();
+		bUltimatePending = false;
+		NormalHitCount = 0;
+		UncreditedNormals.Reset();
+		SelectedAttack = nullptr;
+		if (bInPhaseTwo)
+		{
+			// 마지막 체력에서만 사망을 확정해 공격과 이동을 멈추고 ABP에 마지막 자세를 넘긴다.
+			bCombatReady = false;
+			if (const AAIController* AI = Cast<AAIController>(GetController()))
+			{
+				if (UBrainComponent* Brain = AI->FindComponentByClass<UBrainComponent>())
+					Brain->StopLogic(TEXT("Sigillum defeated"));
+			}
+			BossASC->AddLooseGameplayTag(LMGameplayTags::State_Dead);
+			EndParryGroggy();
+			StopMelee(MeleeRun);
+			const FGameplayTagContainer AttackFilter(LMGameplayTags::Ability_Attack);
+			BossASC->CancelAbilities(&AttackFilter);
+			GetCharacterMovement()->StopMovementImmediately();
+			GetCharacterMovement()->DisableMovement();
+		}
+		else
+		{
+			LastCastAttack = nullptr;
+			BeginPhaseBreak();
+		}
 		return;
+	}
+	if (bInPhaseTwo && !bUsedHealthThreshold && EncounterPlayer.IsValid() && ActualDamage > 0.0f && BossAttributes->GetHealth() * 3.0f <= BossAttributes->GetMaxHealth())
+	{
+		bUsedHealthThreshold = true;
+		ReserveUltimate();
 	}
 	if (!Anim || ActualDamage <= 0.0f || !bCombatReady || ActiveAttack.IsValid() || IsMovementBlockedByAbilities() || BossASC->GetAnimatingAbility() || Anim->IsAnyMontagePlaying()) return;
 	// 피격 중 다시 맞더라도 복귀 직후에 이전 타격이 뒤늦게 재생되지 않게 한다.
@@ -85,7 +119,8 @@ void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepl
 // 공격자가 받은 실제 패링 결과로 그로기를 건 뒤 진행 중인 공격과 추격을 닫는다.
 void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 {
-	if (!HasAuthority() || !bCombatReady || bParryGroggy || !IsValid(Cast<ALMPlayerCharacter>(Parrier)) || !IsAliveForCombat()) return;
+	ALMPlayerCharacter* ParryingPlayer = Cast<ALMPlayerCharacter>(Parrier);
+	if (!HasAuthority() || !bCombatReady || bInPhaseBreak || bParryGroggy || !IsValid(ParryingPlayer) || !IsAliveForCombat()) return;
 
 	// 취소 알림으로 StateTree가 다시 진입해도 다음 공격을 시작할 수 없도록 먼저 잠근다.
 	bParryGroggy = true;
@@ -123,38 +158,35 @@ void ALMBossMonsterCharacter::EndParryGroggy()
 // 실제 공격 거리와 시야를 확인하고 시길룸의 공격 세트에서 요청한 능력을 시작한다.
 int64 ALMBossMonsterCharacter::TryStartMelee(ALMPlayerCharacter* _TargetPlayer, TSubclassOf<ULMAttackAbility> _AttackClass)
 {
-	if (!bCombatReady || ActiveAttack.IsValid() || !_AttackClass || !IsValid(_TargetPlayer))
+	if (bInPhaseBreak || !bCombatReady || ActiveAttack.IsValid() || !_AttackClass || !IsValid(_TargetPlayer))
 		return 0;
 	if (!_TargetPlayer->CanBeAttackTargetFor(this) || IsMovementBlockedByAbilities() || IsMovementControlledByAbilities())
 		return 0;
 
-	// 수평 거리는 캡슐 중심으로, 단차는 발 높이로 비교해 체격 차이를 제외한다.
-	const FVector BossCenter = GetActorLocation();
-	const FVector TargetCenter = _TargetPlayer->GetActorLocation();
-	const double BossFoot = BossCenter.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	const double TargetFoot = TargetCenter.Z - _TargetPlayer->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	if (FVector::DistSquared2D(BossCenter, TargetCenter) > FMath::Square(MeleeRange) || FMath::Abs(BossFoot - TargetFoot) > 100.0)
-		return 0;
+	// 기존 직접 근접 호출만 사거리를 검사한다. 패턴 선택이 끝난 공격은 해당 거리 규칙을 따른다.
+	if (!SelectedAttack || _AttackClass != SelectedAttack || _TargetPlayer != EncounterPlayer.Get())
+	{
+		const FVector BossCenter = GetActorLocation();
+		const FVector TargetCenter = _TargetPlayer->GetActorLocation();
+		const double BossFoot = BossCenter.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		const double TargetFoot = TargetCenter.Z - _TargetPlayer->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		if (FVector::DistSquared2D(BossCenter, TargetCenter) > FMath::Square(MeleeRange) || FMath::Abs(BossFoot - TargetFoot) > 100.0)
+			return 0;
+	}
 
 	const AAIController* BossController = Cast<AAIController>(GetController());
 	if (!IsValid(BossController) || !BossController->LineOfSightTo(_TargetPlayer))
 		return 0;
 
-	// 다른 출처가 같은 GA를 부여해도 이번 공격 세트의 핸들만 사용한다.
-	FGameplayAbilitySpecHandle StartedHandle;
-	for (const FGameplayAbilitySpecHandle GrantedHandle : GrantedAttacks.Handles)
-	{
-		const FGameplayAbilitySpec* AttackSpec = BossASC->FindAbilitySpecFromHandle(GrantedHandle);
-		if (AttackSpec && AttackSpec->Ability && AttackSpec->Ability->GetClass() == _AttackClass.Get() && !AttackSpec->IsActive())
-		{
-			StartedHandle = GrantedHandle;
-			break;
-		}
-	}
+	const FGameplayAbilitySpecHandle StartedHandle = FindReadyAttack(_AttackClass);
 	if (!StartedHandle.IsValid()) return 0;
 
 	const int64 StartedRun = ++MeleeRun;
 	ActiveAttack = StartedHandle;
+	bPatternStarted = false;
+	// 화면 밖에서도 타격 소켓과 칼날 보정 포즈를 갱신한다.
+	BeforeAttackAnimTick = GetMesh()->VisibilityBasedAnimTickOption;
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	MeleeResult = ELMBossMonsterMeleeResult::Running;
 
 	// 활성화 호출 안에서 몽타주가 즉시 종료돼도 결과를 보존하도록 먼저 구독한다.
@@ -162,7 +194,7 @@ int64 ALMBossMonsterCharacter::TryStartMelee(ALMPlayerCharacter* _TargetPlayer, 
 	{
 		if (Ended.AbilitySpecHandle != StartedHandle) return;
 
-		const bool bSucceeded = !Ended.bWasCancelled;
+		const bool bSucceeded = !Ended.bWasCancelled && (!SelectedAttack || bPatternStarted);
 		const ELMBossMonsterMeleeResult Result = bSucceeded ? ELMBossMonsterMeleeResult::Succeeded : ELMBossMonsterMeleeResult::Failed;
 		if (FinishMelee(StartedRun, Result))
 			OnMeleeFinished.Broadcast(StartedRun, bSucceeded);
@@ -192,6 +224,8 @@ bool ALMBossMonsterCharacter::FinishMelee(int64 _Run, ELMBossMonsterMeleeResult 
 
 	BossASC->OnAbilityEnded.Remove(EndedHandle);
 	EndedHandle.Reset();
+	if (GetMesh()->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones)
+		GetMesh()->VisibilityBasedAnimTickOption = BeforeAttackAnimTick;
 	ActiveAttack = FGameplayAbilitySpecHandle();
 	MeleeResult = _Result;
 	return true;
@@ -211,6 +245,8 @@ void ALMBossMonsterCharacter::StopMelee(int64 _Run)
 void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
+	bInPhaseBreak = false;
+	ClearPhasePrompt();
 	if (BossAttributes && DamageHandle.IsValid())
 		BossAttributes->OnDamageApplied.Remove(DamageHandle);
 	EndParryGroggy();

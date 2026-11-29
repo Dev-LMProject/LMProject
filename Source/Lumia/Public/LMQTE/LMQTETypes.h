@@ -68,4 +68,7 @@ struct LUMIA_API FLMQTEConfig
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE")
     TSubclassOf<ULMQTEWidget> WidgetClass;
+
+    // 시퀀서 키가 위치를 지정한 요청에만 적용한다. 일반 QTE는 위젯 디자이너의 배치를 쓴다.
+    TOptional<FVector2D> ScreenPosition;
 };

@@ -85,6 +85,7 @@ private:
     UPROPERTY()
     TObjectPtr<ULMAttackData> AttackData;
 
+    int64 BossAttackRun = 0;
     TWeakObjectPtr<ALMBaseCharacter> AttackerCharacter;
     TWeakObjectPtr<USkeletalMeshComponent> AttackerMesh;
     TWeakObjectPtr<UAnimInstance> AttackerAnimInstance;
