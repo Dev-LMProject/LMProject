@@ -10,6 +10,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/Light.h"
 #include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LMUI/LMLoreData.h"
 #include "TimerManager.h"
@@ -49,6 +50,8 @@ namespace
 // 입구와 두 현장음의 위치는 방 배치를 따라간다.
 ALMTerrariumStory::ALMTerrariumStory()
 {
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	Entrance = CreateDefaultSubobject<UBoxComponent>(TEXT("Entrance"));
 	SetRootComponent(Entrance);
 	Entrance->SetBoxExtent(FVector(280,115,145));
@@ -66,9 +69,9 @@ void ALMTerrariumStory::BeginPlay()
 {
 	Super::BeginPlay();
 	// 조건이 있는 네 장치만 이 방에 E 요청을 전달한다. 일반 일지는 독립적으로 열 수 있다.
-	for (AActor* Device : {PreparationRecord.Get(), ArchiveAccess.Get(), SampleAccess.Get(), ExitAccess.Get()})
+	for (AActor* Device : {PlantingAccess.Get(), ArchiveAccess.Get(), SampleAccess.Get(), ExitAccess.Get()})
 		if (IsValid(Device)) Device->SetOwner(this);
-	for (AActor* Record : {IssueRecord.Get(), PreparationRecord.Get()})
+	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
@@ -81,6 +84,12 @@ void ALMTerrariumStory::BeginPlay()
 		Root->SetRelativeLocation(DisplayPosition - FVector(0,0,64));
 		ShowCapsule(Capsule, false);
 	}
+	if (IsValid(PlantedSprout))
+	{
+		GrownScale = PlantedSprout->GetActorScale3D();
+		PlantedSprout->SetActorHiddenInGame(true);
+	}
+	if (IsValid(GrowLight)) GrowLight->GetLightComponent()->SetVisibility(false);
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(false);
 	Entrance->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::EnterRoom);
@@ -162,16 +171,16 @@ void ALMTerrariumStory::AdvanceReading()
 	}
 	bRecovery = true;
 	ShowLine(LOCTEXT("Recovery", "기록 2를 얻었습니다. 식물을 다시 키울 방법은 기록 모니터에서 다시 읽을 수 있어요."));
-	UpdateExit();
+	if (IsTravelReady()) ShowLine(ExitGoal(), true);
 }
 
 // 기록 1·3은 창 생성과 입력 전환에 성공한 공용 Lore 경로에서만 부여한다.
 void ALMTerrariumStory::OnRecordOpened(bool bIssueLog)
 {
-	bool& bCollected = bIssueLog ? bMaintenance : bPreparation;
-	if (bCollected || (!bIssueLog && !bSampleTaken)) return;
+	bool& bCollected = bIssueLog ? bMaintenance : bGrowthRecord;
+	if (bCollected || (!bIssueLog && SampleStage != ESampleStage::Grown)) return;
 	bCollected = true;
-	UpdateExit();
+	if (IsTravelReady()) ShowLine(ExitGoal(), true);
 }
 
 // 세계 화면의 레이아웃과 문안은 모니터에 배치된 위젯의 페이지로 편집한다.
@@ -187,7 +196,7 @@ void ALMTerrariumStory::SetArchivePage(int32 Page) const
 	}
 }
 
-// 시료 수령과 출구 안내는 여기서 끝내고 승인된 모니터와 준비실은 기존 Lore 창을 연다.
+// 기존 E 요청 하나로 캡슐 수령, 재배, 관찰 기록 열람, 이동을 순서대로 처리한다.
 ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* Device)
 {
 	using EResult = ELMInteractionRequestHandling;
@@ -195,46 +204,94 @@ ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* De
 	if ((Device == ArchiveAccess || Device == SampleAccess) && !bRevealed)
 		ShowLine(bPresented ? LOCTEXT("AwaitPlates", "아직 잠겨 있어요. 점검 콘솔에서 불빛 순서를 보고 발판을 밟으세요.")
 			: LOCTEXT("Locked", "창이 열리면 사용할 수 있어요. 수조 옆 밸브를 돌리고 잎 검사대로 가세요."), true);
-	else if (Device == PreparationRecord && !bSampleTaken)
-		ShowLine(LOCTEXT("NeedSample", "준비실  |  잎 검사대 옆 보관함에서 식물 캡슐을 가져오세요."), true);
-	else if (Device == PreparationRecord || Device == ArchiveAccess)
+	else if (Device == PlantingAccess)
+	{
+		switch (SampleStage)
+		{
+		case ESampleStage::Sealed:
+			ShowLine(LOCTEXT("NeedCutting", "재배대  |  창이 열리면 잎 검사대 옆 보관함에서 식물 캡슐을 가져오세요."), true);
+			break;
+		case ESampleStage::Carried:
+			if (!IsValid(PlantedSprout)) return EResult::Rejected;
+			SampleStage = ESampleStage::Growing;
+			GrowthProgress = 0.f;
+			PlantedSprout->SetActorScale3D(GrownScale * 0.06f);
+			PlantedSprout->SetActorHiddenInGame(false);
+			if (IsValid(GrowLight)) GrowLight->GetLightComponent()->SetVisibility(true);
+			SetActorTickEnabled(true);
+			ShowLine(LOCTEXT("Planted", "캡슐에서 꺼낸 어린 가지를 심었어요. 흙 위를 살펴보세요."), true);
+			break;
+		case ESampleStage::Growing:
+			ShowLine(LOCTEXT("WatchSprout", "재배대  |  가지가 자라고 있어요."), true);
+			break;
+		case ESampleStage::Grown:
+			return EResult::PassThrough;
+		}
+	}
+	else if (Device == ArchiveAccess)
 		return EResult::PassThrough;
 	else if (Device == SampleAccess)
 	{
-		if (bSampleTaken) return EResult::Rejected;
-		bSampleTaken = true;
+		if (SampleStage != ESampleStage::Sealed) return EResult::Rejected;
+		SampleStage = ESampleStage::Carried;
 		ShowCapsule(Capsule, false);
 		if (ULMInteractionComponent* Input = Device->FindComponentByClass<ULMInteractionComponent>())
 			Input->SetInteractionTags({});
-		ShowLine(LOCTEXT("Taken", "식물 캡슐 B-07을 받았습니다. 준비실로 가져가서 검사기 앞에서 E를 누르세요."), true);
-		UpdateExit();
+		ShowLine(LOCTEXT("TakeToGrower", "식물 캡슐 B-07을 받았어요. 이 방의 재배대에서 E를 눌러 가지를 심으세요."), true);
 	}
 	else if (Device == ExitAccess)
-		ShowLine(ExitGoal(), true);
+	{
+		if (IsTravelReady() && !NextMap.IsNull())
+			UGameplayStatics::OpenLevelBySoftObjectPtr(this, NextMap);
+		else
+			ShowLine(ExitGoal(), true);
+	}
 	else
 		return EResult::Rejected;
 	return EResult::Accepted;
 }
 
-// 빠진 조건을 획득 장소와 함께 나열한다.
+// 바닥에 고정된 뿌리를 기준으로 키가 먼저 자라고 잎이 차츰 펼쳐진다.
+void ALMTerrariumStory::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (!IsValid(PlantedSprout))
+	{
+		SetActorTickEnabled(false);
+		SampleStage = ESampleStage::Carried;
+		return;
+	}
+	GrowthProgress = FMath::Min(GrowthProgress + DeltaSeconds / FMath::Max(0.1f, GrowthSeconds), 1.f);
+	const float Height = FMath::SmoothStep(0.f, .85f, GrowthProgress);
+	const float Spread = FMath::SmoothStep(.12f, 1.f, GrowthProgress);
+	PlantedSprout->SetActorScale3D(GrownScale * FVector(.06f + .94f * Spread, .06f + .94f * Spread, .06f + .94f * Height));
+	if (GrowthProgress >= 1.f)
+	{
+		SetActorTickEnabled(false);
+		SampleStage = ESampleStage::Grown;
+		ShowLine(LOCTEXT("NewLeaves", "새잎이 났어요. 재배대에서 E를 눌러 관찰 기록을 읽으세요."), true);
+	}
+}
+
+bool ALMTerrariumStory::IsTravelReady() const
+{
+	return bMaintenance && bRecovery && bGrowthRecord && SampleStage == ESampleStage::Grown;
+}
+
+// 남은 일과 다음 상호작용 장소를 안내한다.
 FText ALMTerrariumStory::ExitGoal() const
 {
-	if (bGateOpen) return LOCTEXT("Unlocked", "연구동 출구가 열렸어요. 문을 지나 바깥 마당으로 나가세요.");
+	if (IsTravelReady())
+		return NextMap.IsNull() ? LOCTEXT("NoDestination", "관찰과 기록을 마쳤어요. 이동 단말에 다음 목적지가 아직 등록되지 않았어요.")
+			: LOCTEXT("TravelReady", "관찰과 기록을 마쳤어요. 벽의 이동 단말에서 E를 누르면 다음 구역으로 갑니다.");
 	TArray<FText> Missing;
 	if (!bMaintenance) Missing.Add(LOCTEXT("R1", "무기 정비대에서 기록 1 읽기"));
 	if (!bRecovery) Missing.Add(LOCTEXT("R2", "창이 열린 뒤 안내 듣기 (기록 2)"));
-	if (!bPreparation) Missing.Add(LOCTEXT("R3", "준비실 검사기에서 기록 3 읽기"));
-	if (!bSampleTaken) Missing.Add(LOCTEXT("Sample", "잎 검사대 옆에서 캡슐 받기"));
-	return FText::Format(LOCTEXT("Missing", "출구를 열려면  |  {0}"), FText::Join(LOCTEXT("Separator", "   /   "), Missing));
-}
-
-// 플레이어가 네 조건을 충족한 순간 충돌을 가진 실제 문을 올린다.
-void ALMTerrariumStory::UpdateExit()
-{
-	if (bGateOpen || !bMaintenance || !bRecovery || !bPreparation || !bSampleTaken || !IsValid(ExitDoor)) return;
-	bGateOpen = true;
-	Slide(ExitDoor, ExitDoor->GetRootComponent()->GetRelativeLocation() + FVector(0,0,325), 2.f);
-	ShowLine(ExitGoal(), true);
+	if (SampleStage == ESampleStage::Sealed) Missing.Add(LOCTEXT("Sample", "잎 검사대 옆에서 캡슐 받기"));
+	if (SampleStage == ESampleStage::Carried) Missing.Add(LOCTEXT("PlantGoal", "재배대에 가지 심기"));
+	if (SampleStage == ESampleStage::Growing) Missing.Add(LOCTEXT("GrowingGoal", "새잎이 자라는 모습 보기"));
+	if (!bGrowthRecord && SampleStage == ESampleStage::Grown) Missing.Add(LOCTEXT("ReadGrowth", "재배대에서 관찰 기록 3 읽기"));
+	return FText::Format(LOCTEXT("BeforeTravel", "다음 구역으로 가려면  |  {0}"), FText::Join(LOCTEXT("Separator", "   /   "), Missing));
 }
 
 // 넓이가 작은 화면에서도 비율을 맞추며 로어 UI보다 아래에 입력을 받지 않는 자막을 둔다.
@@ -262,7 +319,7 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 // 레벨 밖에 자막이 남지 않게 뷰포트 연결과 지연 안내를 해제한다.
 void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	for (AActor* Record : {IssueRecord.Get(), PreparationRecord.Get()})
+	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())

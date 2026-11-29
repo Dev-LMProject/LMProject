@@ -32,6 +32,8 @@ public:
 protected:
 	// 관측 조명을 끄고 봉인 시료의 전시 위치를 기억한다.
 	virtual void BeginPlay() override;
+	// 재배 중에만 새순을 원래 배치 크기까지 키운다.
+	virtual void Tick(float DeltaSeconds) override;
 	// 지도 전환 시 자막과 타이머를 해제한다.
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 private:
@@ -46,10 +48,9 @@ private:
 	void SetArchivePage(int32 Page) const;
 	// 목표와 스토리 자막을 별도 줄에 표시한다.
 	void ShowLine(const FText& Message, bool bGoal = false);
-	// 네 조건을 모두 확보하면 연구동의 실제 문을 연다.
-	void UpdateExit();
-	// 아직 남은 기록과 시료의 획득 장소를 표시한다.
+	// 이동 단말에서 확인할 남은 일과 완료 상태를 표시한다.
 	FText ExitGoal() const;
+	bool IsTravelReady() const;
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
 	TObjectPtr<UBoxComponent> Entrance;
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
@@ -59,17 +60,24 @@ private:
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TObjectPtr<AActor> Capsule;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
-	TObjectPtr<AActor> ExitDoor;
+	TObjectPtr<AActor> PlantedSprout;
+	UPROPERTY(EditInstanceOnly, Category="Presentation")
+	TObjectPtr<ALight> GrowLight;
+	UPROPERTY(EditAnywhere, Category="Presentation", meta=(ClampMin="0.1", Units="s"))
+	float GrowthSeconds = 4.f;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
 	TObjectPtr<AActor> IssueRecord;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
-	TObjectPtr<AActor> PreparationRecord;
+	TObjectPtr<AActor> PlantingAccess;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
 	TObjectPtr<AActor> ArchiveAccess;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
 	TObjectPtr<AActor> SampleAccess;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
 	TObjectPtr<AActor> ExitAccess;
+	// 기록을 읽은 뒤 이동 단말의 E로 열 목적지다.
+	UPROPERTY(EditInstanceOnly, Category="Travel")
+	TSoftObjectPtr<UWorld> NextMap;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TArray<TObjectPtr<ALight>> ObservationLights;
 	UPROPERTY(EditAnywhere, Category="Presentation")
@@ -77,6 +85,8 @@ private:
 	UPROPERTY(EditAnywhere, Category="Presentation", meta=(ClampMin="0.1", Units="s"))
 	float ShutterSeconds = 3.f;
 	FVector DisplayPosition;
+	FVector GrownScale;
+	float GrowthProgress = 0.f;
 	TSharedPtr<SWidget> Captions;
 	TSharedPtr<STextBlock> Speech;
 	TSharedPtr<STextBlock> Goal;
@@ -85,9 +95,9 @@ private:
 	bool bEntered = false;
 	bool bPresented = false;
 	bool bRevealed = false;
-	bool bSampleTaken = false;
+	enum class ESampleStage : uint8 { Sealed, Carried, Growing, Grown };
+	ESampleStage SampleStage = ESampleStage::Sealed;
 	bool bMaintenance = false;
 	bool bRecovery = false;
-	bool bPreparation = false;
-	bool bGateOpen = false;
+	bool bGrowthRecord = false;
 };
