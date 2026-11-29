@@ -1313,7 +1313,11 @@ FText ALMPlayerController::GetQTEInputText(FGameplayTag InputTag) const
 	{
 		if (Binding.InputTag != InputTag || !Binding.InputAction) continue;
 		const TArray<FKey> Keys = InputSystem->QueryKeysMappedToAction(Binding.InputAction);
-		if (!Keys.IsEmpty()) return Keys[0].GetDisplayName(false);
+		if (Keys.IsEmpty()) continue;
+		// 언어 설정에 관계없이 왼쪽 마우스 버튼은 LMB로 안내한다.
+		if (Keys[0] == EKeys::LeftMouseButton)
+			return FText::AsCultureInvariant(TEXT("LMB"));
+		return Keys[0].GetDisplayName(false);
 	}
 	return FText::GetEmpty();
 }
