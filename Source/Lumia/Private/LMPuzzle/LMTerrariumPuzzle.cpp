@@ -182,6 +182,7 @@ void ALMTerrariumPuzzle::PressPlate(AActor* Plate)
 	{
 		// 밸브가 고정된 상태에서 바로 다시 밟거나 E로 순서를 다시 볼 수 있다.
 		ShowPanel(IsValid(LeafScanner) ? ELMTerrariumPanel::Confirmed : ELMTerrariumPanel::Ready);
+		if (IsValid(Story)) Story->RetryPlates();
 	}
 	PressedPlates.Reset();
 }

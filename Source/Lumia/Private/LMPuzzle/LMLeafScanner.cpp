@@ -191,7 +191,8 @@ void ALMLeafScanner::SendPulse()
 void ALMLeafScanner::FinishPulse()
 {
 	bSolved = Link->IsVisible() && LitTips == Tips.Num();
-	Readout->SetText(FText::FromString(bSolved ? TEXT("잎끝 3곳 모두 연결!  점검 콘솔로 가세요") : FString::Printf(TEXT("잎끝 3곳 중 %d곳에 빛이 닿았어요"), LitTips)));
+	Readout->SetText(bSolved ? NSLOCTEXT("LMTerrarium", "SampleMatch", "B-07 시료 확인 · 점검 콘솔로")
+		: FText::Format(NSLOCTEXT("LMTerrarium", "LeafGap", "잎끝 {0}/3 · E로 잎 연결"), FText::AsNumber(LitTips)));
 	if (bSolved)
 	{
 		Interaction->SetInteractionTags({});

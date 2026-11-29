@@ -49,6 +49,8 @@ namespace
 // 입구와 두 현장음의 위치는 방 배치를 따라간다.
 ALMTerrariumStory::ALMTerrariumStory()
 {
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	Entrance = CreateDefaultSubobject<UBoxComponent>(TEXT("Entrance"));
 	SetRootComponent(Entrance);
 	Entrance->SetBoxExtent(FVector(280,115,145));
@@ -65,10 +67,10 @@ ALMTerrariumStory::ALMTerrariumStory()
 void ALMTerrariumStory::BeginPlay()
 {
 	Super::BeginPlay();
-	// 조건이 있는 네 장치만 이 방에 E 요청을 전달한다. 일반 일지는 독립적으로 열 수 있다.
-	for (AActor* Device : {PreparationRecord.Get(), ArchiveAccess.Get(), SampleAccess.Get(), ExitAccess.Get()})
+	// 설비 세 곳만 이 방에 E 요청을 전달한다. 정비 일지는 언제든 읽을 수 있다.
+	for (AActor* Device : {PlantingAccess.Get(), ArchiveAccess.Get(), SampleAccess.Get()})
 		if (IsValid(Device)) Device->SetOwner(this);
-	for (AActor* Record : {IssueRecord.Get(), PreparationRecord.Get()})
+	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
@@ -81,6 +83,12 @@ void ALMTerrariumStory::BeginPlay()
 		Root->SetRelativeLocation(DisplayPosition - FVector(0,0,64));
 		ShowCapsule(Capsule, false);
 	}
+	if (IsValid(PlantedSprout))
+	{
+		GrownScale = PlantedSprout->GetActorScale3D();
+		PlantedSprout->SetActorHiddenInGame(true);
+	}
+	if (IsValid(GrowLight)) GrowLight->GetLightComponent()->SetVisibility(false);
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(false);
 	Entrance->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::EnterRoom);
@@ -99,7 +107,8 @@ void ALMTerrariumStory::EnterRoom(UPrimitiveComponent* Overlapped, AActor* Other
 	if (!bPresented && !bRevealed)
 	{
 		if (Pump->Sound) Pump->Play();
-		ShowLine(LOCTEXT("Arrival", "가이드  |  창은 닫혀 있는데, 안쪽에선 아직 물이 흐르네요. 수조 옆 밸브를 살펴보세요."));
+		ShowLine(LOCTEXT("Arrival", "가이드  |  경비는 왜 우리를 공격했을까요? 이 방의 관측 기록에 당시 상황이 남아 있어요."));
+		ShowLine(LOCTEXT("CoolFirst", "필터에서 물이 새서 기록 장치가 꺼졌어요. 수조 옆 밸브로 식힐 물을 다시 보내세요."), true);
 	}
 }
 
@@ -108,8 +117,8 @@ void ALMTerrariumStory::RestoreCirculation()
 {
 	bEntered = true;
 	Pump->FadeOut(1.f, 0.f);
-	ShowLine(LOCTEXT("ScanGoal", "잎 검사대 앞에서 E를 누르세요. 마우스로 끊어진 가지의 양 끝을 이으세요."), true);
-	ShowLine(LOCTEXT("Service", "정비 AI  |  여기가 새기 시작할 때마다 필터를 갈았어요. 안쪽에 물이 끊기면 안 됐거든요."));
+	ShowLine(LOCTEXT("ScanGoal", "물이 다시 돌아 잎 검사대가 켜졌어요. E로 잎맥을 이어, 정비대의 잎과 같은 시료를 찾으세요."), true);
+	ShowLine(LOCTEXT("Service", "정비 AI  |  큰 재배대의 물은 잠갔어요. 그래도 유리 안쪽으로 가는 물길 하나는 남겨 뒀어요."));
 }
 
 // 잎맥을 대조하면 봉인된 표본을 전시 위치까지 올린다.
@@ -121,13 +130,19 @@ void ALMTerrariumStory::PresentSample()
 	Slide(Capsule, DisplayPosition, 1.6f);
 	SetArchivePage(1);
 
-	ShowLine(LOCTEXT("Specimen", "잎 검사대  |  같은 잎을 찾았습니다. 옆 보관함에 캡슐이 올라왔습니다. 이제 점검 콘솔에서 E를 누르세요."), true);
+	ShowLine(LOCTEXT("Specimen", "잎맥이 일치해 B-07 시료가 올라왔어요. 관측창을 열어 어떤 식물인지 확인하세요. 점검 콘솔에서 E."), true);
 }
 
 // 경비에게 공격받은 경험과 대비되는 인증 결과를 먼저 제시한다.
 void ALMTerrariumStory::Certify()
 {
-	ShowLine(LOCTEXT("Credential", "점검 콘솔  |  연구소를 도울 로봇으로 확인했습니다. 불이 다 꺼지면 켜졌던 순서대로 발판을 밟으세요."));
+	ShowLine(LOCTEXT("Credential", "가이드  |  콘솔은 우리를 정비 로봇으로 알아보네요. 경비 기록을 열면 왜 판정이 달랐는지 알 수 있어요."));
+	ShowLine(LOCTEXT("CheckPlates", "바닥 스위치로 물길과 기록 연결을 점검하면 창이 열려요. 불빛을 보고, 꺼진 뒤 같은 순서로 밟으세요."), true);
+}
+
+void ALMTerrariumStory::RetryPlates()
+{
+	ShowLine(LOCTEXT("RetryOrder", "스위치 순서가 달라 창이 닫혀 있어요. 콘솔에서 E로 순서를 다시 보고 밟으세요. 물은 계속 돌고 있어요."), true);
 }
 
 // 기존 차광판이 올라가는 동안 조명을 켜고 수면의 소리를 들려준다.
@@ -152,7 +167,7 @@ void ALMTerrariumStory::AdvanceReading()
 		GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, 1.7f, false);
 		return;
 	}
-	if (!IsValid(RevealReading) || RevealReading->Lines.Num() != 4) return;
+	if (bRecovery || !IsValid(RevealReading) || RevealReading->Lines.IsEmpty()) return;
 	if (RevealReading->Lines.IsValidIndex(ReadingIndex))
 	{
 		const FLMLoreLine& Line = RevealReading->Lines[ReadingIndex++];
@@ -161,17 +176,17 @@ void ALMTerrariumStory::AdvanceReading()
 		return;
 	}
 	bRecovery = true;
-	ShowLine(LOCTEXT("Recovery", "기록 2를 얻었습니다. 식물을 다시 키울 방법은 기록 모니터에서 다시 읽을 수 있어요."));
-	UpdateExit();
+	ShowLine(LOCTEXT("Recovery", "기록 2 확보 · 기록 모니터에서 연구소의 약속과 당시 경비의 판정을 다시 읽을 수 있어요."));
 }
 
 // 기록 1·3은 창 생성과 입력 전환에 성공한 공용 Lore 경로에서만 부여한다.
 void ALMTerrariumStory::OnRecordOpened(bool bIssueLog)
 {
-	bool& bCollected = bIssueLog ? bMaintenance : bPreparation;
-	if (bCollected || (!bIssueLog && !bSampleTaken)) return;
+	bool& bCollected = bIssueLog ? bMaintenance : bGrowthRecord;
+	if (bCollected || (!bIssueLog && SampleStage != ESampleStage::Grown)) return;
 	bCollected = true;
-	UpdateExit();
+	ShowLine(bIssueLog ? LOCTEXT("ReadIssue", "기록 1 확보 · 정비대에 남은 잎의 표시는 B-07이에요.")
+		: LOCTEXT("ReadSprout", "기록 3 확보 · 유리 안에서 B-07의 새잎을 확인했어요."), true);
 }
 
 // 세계 화면의 레이아웃과 문안은 모니터에 배치된 위젯의 페이지로 편집한다.
@@ -187,54 +202,74 @@ void ALMTerrariumStory::SetArchivePage(int32 Page) const
 	}
 }
 
-// 시료 수령과 출구 안내는 여기서 끝내고 승인된 모니터와 준비실은 기존 Lore 창을 연다.
+// 기존 E 요청으로 시료 수령, 캡슐 안에서의 재배, 관찰 기록 열람을 처리한다.
 ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* Device)
 {
 	using EResult = ELMInteractionRequestHandling;
 	if (!IsValid(Device) || Device->GetOwner() != this) return EResult::Rejected;
 	if ((Device == ArchiveAccess || Device == SampleAccess) && !bRevealed)
-		ShowLine(bPresented ? LOCTEXT("AwaitPlates", "아직 잠겨 있어요. 점검 콘솔에서 불빛 순서를 보고 발판을 밟으세요.")
-			: LOCTEXT("Locked", "창이 열리면 사용할 수 있어요. 수조 옆 밸브를 돌리고 잎 검사대로 가세요."), true);
-	else if (Device == PreparationRecord && !bSampleTaken)
-		ShowLine(LOCTEXT("NeedSample", "준비실  |  잎 검사대 옆 보관함에서 식물 캡슐을 가져오세요."), true);
-	else if (Device == PreparationRecord || Device == ArchiveAccess)
+		ShowLine(bPresented ? LOCTEXT("AwaitPlates", "B-07을 찾았어요. 보관함과 기록을 열려면 콘솔에서 순서를 보고 바닥 스위치를 밟으세요.")
+			: LOCTEXT("Locked", "시료와 기록이 잠겨 있어요. 수조에서 물길을 복구한 뒤 잎 검사대에서 같은 잎을 찾으세요."), true);
+	else if (Device == PlantingAccess)
+	{
+		switch (SampleStage)
+		{
+		case ESampleStage::Sealed:
+			ShowLine(LOCTEXT("NeedCutting", "재배 캡슐  |  이 안에서 가지를 다시 키울 수 있어요. 관측창이 열리면 잎 검사대 옆 보관함에서 B-07을 받으세요."), true);
+			break;
+		case ESampleStage::Carried:
+			if (!IsValid(PlantedSprout)) return EResult::Rejected;
+			SampleStage = ESampleStage::Growing;
+			GrowthProgress = 0.f;
+			PlantedSprout->SetActorScale3D(GrownScale * 0.06f);
+			PlantedSprout->SetActorHiddenInGame(false);
+			if (IsValid(GrowLight)) GrowLight->GetLightComponent()->SetVisibility(true);
+			SetActorTickEnabled(true);
+			ShowLine(LOCTEXT("Planted", "B-07 가지를 유리 캡슐 안에 심었어요. 기록에 적힌 대로 빛과 물을 주었어요."), true);
+			break;
+		case ESampleStage::Growing:
+			ShowLine(LOCTEXT("WatchSprout", "재배 캡슐 안을 보세요. 가지 끝에서 잎이 펼쳐지고 있어요."), true);
+			break;
+		case ESampleStage::Grown:
+			return EResult::PassThrough;
+		}
+	}
+	else if (Device == ArchiveAccess)
 		return EResult::PassThrough;
 	else if (Device == SampleAccess)
 	{
-		if (bSampleTaken) return EResult::Rejected;
-		bSampleTaken = true;
+		if (SampleStage != ESampleStage::Sealed) return EResult::Rejected;
+		SampleStage = ESampleStage::Carried;
 		ShowCapsule(Capsule, false);
 		if (ULMInteractionComponent* Input = Device->FindComponentByClass<ULMInteractionComponent>())
 			Input->SetInteractionTags({});
-		ShowLine(LOCTEXT("Taken", "식물 캡슐 B-07을 받았습니다. 준비실로 가져가서 검사기 앞에서 E를 누르세요."), true);
-		UpdateExit();
+		ShowLine(LOCTEXT("TakeToGrower", "B-07 가지를 받았어요. 다시 자랄 수 있는지 확인하려면 유리 재배 캡슐 옆에서 E로 심으세요."), true);
 	}
-	else if (Device == ExitAccess)
-		ShowLine(ExitGoal(), true);
 	else
 		return EResult::Rejected;
 	return EResult::Accepted;
 }
 
-// 빠진 조건을 획득 장소와 함께 나열한다.
-FText ALMTerrariumStory::ExitGoal() const
+// 바닥에 고정된 뿌리를 기준으로 키가 먼저 자라고 잎이 차츰 펼쳐진다.
+void ALMTerrariumStory::Tick(float DeltaSeconds)
 {
-	if (bGateOpen) return LOCTEXT("Unlocked", "연구동 출구가 열렸어요. 문을 지나 바깥 마당으로 나가세요.");
-	TArray<FText> Missing;
-	if (!bMaintenance) Missing.Add(LOCTEXT("R1", "무기 정비대에서 기록 1 읽기"));
-	if (!bRecovery) Missing.Add(LOCTEXT("R2", "창이 열린 뒤 안내 듣기 (기록 2)"));
-	if (!bPreparation) Missing.Add(LOCTEXT("R3", "준비실 검사기에서 기록 3 읽기"));
-	if (!bSampleTaken) Missing.Add(LOCTEXT("Sample", "잎 검사대 옆에서 캡슐 받기"));
-	return FText::Format(LOCTEXT("Missing", "출구를 열려면  |  {0}"), FText::Join(LOCTEXT("Separator", "   /   "), Missing));
-}
-
-// 플레이어가 네 조건을 충족한 순간 충돌을 가진 실제 문을 올린다.
-void ALMTerrariumStory::UpdateExit()
-{
-	if (bGateOpen || !bMaintenance || !bRecovery || !bPreparation || !bSampleTaken || !IsValid(ExitDoor)) return;
-	bGateOpen = true;
-	Slide(ExitDoor, ExitDoor->GetRootComponent()->GetRelativeLocation() + FVector(0,0,325), 2.f);
-	ShowLine(ExitGoal(), true);
+	Super::Tick(DeltaSeconds);
+	if (!IsValid(PlantedSprout))
+	{
+		SetActorTickEnabled(false);
+		SampleStage = ESampleStage::Carried;
+		return;
+	}
+	GrowthProgress = FMath::Min(GrowthProgress + DeltaSeconds / FMath::Max(0.1f, GrowthSeconds), 1.f);
+	const float Height = FMath::SmoothStep(0.f, .85f, GrowthProgress);
+	const float Spread = FMath::SmoothStep(.12f, 1.f, GrowthProgress);
+	PlantedSprout->SetActorScale3D(GrownScale * FVector(.06f + .94f * Spread, .06f + .94f * Spread, .06f + .94f * Height));
+	if (GrowthProgress >= 1.f)
+	{
+		SetActorTickEnabled(false);
+		SampleStage = ESampleStage::Grown;
+		ShowLine(LOCTEXT("NewLeaves", "유리 안의 가지에서 새잎이 났어요. 캡슐 옆에서 E로 관찰 기록을 열어 무엇을 되살렸는지 확인하세요."), true);
+	}
 }
 
 // 넓이가 작은 화면에서도 비율을 맞추며 로어 UI보다 아래에 입력을 받지 않는 자막을 둔다.
@@ -262,7 +297,7 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 // 레벨 밖에 자막이 남지 않게 뷰포트 연결과 지연 안내를 해제한다.
 void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	for (AActor* Record : {IssueRecord.Get(), PreparationRecord.Get()})
+	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
