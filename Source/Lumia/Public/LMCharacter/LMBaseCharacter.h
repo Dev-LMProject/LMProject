@@ -9,10 +9,12 @@ class UAnimMontage;
 class ULMAbilitySystemComponent;
 class ULMAttackData;
 class UGameplayEffect;
+class UMotionWarpingComponent;
 class USkeletalMeshComponent;
 
 struct FGameplayTag;
 struct FGameplayEffectSpec;
+struct FLMTraceSocketPair;
 
 /** 전투 진영을 구분하며 중립 대상은 자동 적대 관계에서 제외한다. */
 UENUM(BlueprintType)
@@ -71,6 +73,24 @@ public:
 	// 몽타주 첫 슬롯의 소켓 접촉점을 원본 루트 모션으로 평가하고 워프 종료 시 발 기준 오프셋을 반환한다.
 	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "LM|Combat|Motion Warping")
 	bool TryCalculateMotionWarpingOffset(const UAnimMontage* Montage, const USkeletalMeshComponent* SocketMesh, FName StartSocket, FName EndSocket, float WarpEndTime, float ContactTime, float ContactFraction, FVector& OutOffset) const;
+
+	// 타격 판정과 워프가 같은 본체 또는 포즈를 공유하는 무기 메시의 소켓을 사용하게 한다.
+	USkeletalMeshComponent* FindTraceSocketMesh(TConstArrayView<FLMTraceSocketPair> SocketPairs) const;
+
+	// 이름에 해당하는 워프 목표를 대상의 위치와 접촉 오프셋으로 계속 갱신한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Combat|Motion Warping")
+	bool FollowWarpTarget(FName _TrackedWarpTargetName, AActor* _WarpAimActor, FVector _WarpContactOffset);
+
+	// 해당 이름을 추적 중이면 마지막 위치와 회전을 확정하고 추적을 끝낸다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Combat|Motion Warping")
+	void LockWarpTarget(FName TargetName);
+
+	// 조준 연출에서 현재 추적하는 워프를 식별한다. 위치를 고정하면 None이다.
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "LM|Combat|Motion Warping")
+	FName TrackedWarpTargetName = NAME_None;
+
+	// 컨트롤러가 몸의 Yaw를 쓸 때 실제 회전 워프가 적용되는 동안만 양보한다.
+	virtual void FaceRotation(FRotator NewControlRotation, float DeltaTime = 0.0f) override;
 
 	// 이 캐릭터의 회피 GA가 재생할 몽타주다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge")
@@ -143,6 +163,13 @@ protected:
 	bool bCanReceiveCombatDamage = true;
 
 private:
+	// 컴포넌트가 루트 모션을 처리하기 직전에 대상 방향과 접촉 위치를 맞춘다.
+	UFUNCTION()
+	void RefreshWarpTarget(UMotionWarpingComponent* Warping);
+
+	TWeakObjectPtr<AActor> WarpAimActor;
+	FVector WarpContactOffset = FVector::ZeroVector;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	// 실제 피해 경로 검사의 ASC 연결과 GE 설정만 허용한다.
 	friend class FLMEliteCombatDamageTest;

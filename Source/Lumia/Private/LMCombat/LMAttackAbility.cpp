@@ -19,6 +19,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMCombat/LMAbilityTaskWeaponHitTrace.h"
 #include "LMCombat/LMAttackData.h"
@@ -26,6 +27,8 @@
 #include "LMPlayer/LMPlayerController.h"
 #include "LMPlayer/LMPlayerState.h"
 #include "LMInterface/LMBreakable.h"
+#include "MotionWarpingComponent.h"
+#include "RootMotionModifier.h"
 
 /** 공격 능력의 공통 실행 정책과 상태 태그를 설정한다. */
 ULMAttackAbility::ULMAttackAbility()
@@ -78,6 +81,92 @@ ACharacter* ULMAttackAbility::GetAttackCharacter() const
 	return Cast<ACharacter>(GetAvatarActorFromActorInfo());
 }
 
+// 노티파이에서 받은 modifier와 타격 데이터가 이번 공격에 속할 때만 워프를 등록한다.
+void ULMAttackAbility::RegisterAttackWarp(const FGameplayEventData& Payload, AActor* TargetActor, FName RotationOnlyTarget)
+{
+	if (!IsActive() || bIsAbilityEnding) return;
+	ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter());
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!IsValid(Character) || Payload.Instigator.Get() != Character || !ASC || ASC->GetAnimatingAbility() != this)
+		return;
+
+	UMotionWarpingComponent* Warping = Character->FindComponentByClass<UMotionWarpingComponent>();
+	if (!Warping) return;
+
+	// 알림의 템플릿 대신 이 캐릭터의 현재 재생에 붙은 런타임 modifier만 변경한다.
+	URootMotionModifier* const* RuntimeModifier = Warping->GetModifiers().FindByKey(Payload.OptionalObject.Get());
+	URootMotionModifier_Warp* Warp = RuntimeModifier ? Cast<URootMotionModifier_Warp>(*RuntimeModifier) : nullptr;
+	const UAnimMontage* Montage = GetCurrentMontage();
+	if (!Warp || !Montage || Warp->GetAnimation() != Montage || Warp->GetState() != ERootMotionModifierState::Active || Warp->WarpTargetName.IsNone())
+		return;
+
+	const FName TargetName = Warp->WarpTargetName;
+	if (!AttackWarpTargets.Contains(TargetName) && Warping->FindWarpTarget(TargetName))
+	{
+		// 다른 동작의 목표를 따라가지 않도록 이번 워핑 구간만 끈다.
+		Warp->SetState(ERootMotionModifierState::Disabled);
+		return;
+	}
+
+	// 회전 전용 구간은 접촉 소켓이 필요 없고 기존 GA의 회전 전용 이름도 그대로 지원한다.
+	const bool bUseContact = Warp->bWarpTranslation && TargetName != RotationOnlyTarget;
+	FVector ContactOffset = FVector::ZeroVector;
+	bool bHasContact = !bUseContact;
+	if (const ULMAttackData* WindowData = Cast<ULMAttackData>(Payload.OptionalObject2.Get()); bUseContact && IsValid(WindowData))
+	{
+		const FLMTraceSocketPair DefaultPair{WindowData->TraceStartSocket, WindowData->TraceEndSocket};
+		const TConstArrayView<FLMTraceSocketPair> Pairs = WindowData->TraceSocketPairs.IsEmpty() ? MakeArrayView(&DefaultPair, 1) : MakeConstArrayView(WindowData->TraceSocketPairs);
+		const USkeletalMeshComponent* SocketMesh = Character->FindTraceSocketMesh(Pairs);
+		bHasContact = Character->TryCalculateMotionWarpingOffset(Montage, SocketMesh, Pairs[0].StartSocket, Pairs[0].EndSocket, Warp->EndTime, Warp->EndTime, 0.5f, ContactOffset);
+	}
+
+	if ((!bUseContact && !Warp->bWarpRotation) || !bHasContact || !Character->FollowWarpTarget(TargetName, TargetActor, ContactOffset))
+	{
+		// 반복 구간 등록이 실패하면 이전 타의 목표를 새 공격이 사용하지 않게 한다.
+		if (AttackWarpTargets.Remove(TargetName) > 0)
+		{
+			Character->LockWarpTarget(TargetName);
+			Warping->RemoveWarpTarget(TargetName);
+		}
+		return;
+	}
+	Warp->bWarpTranslation = bUseContact;
+	AttackWarpTargets.Add(TargetName, bUseContact);
+}
+
+// 같은 몽타주의 같은 재생에서 열린 타격창만 받고 회전 전용 조준은 발사 시점까지 유지한다.
+void ULMAttackAbility::LockAttackWarp(const FGameplayEventData& Payload)
+{
+	if (AttackWarpTargets.IsEmpty() || !IsActive() || bIsAbilityEnding) return;
+	ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter());
+	const UAnimMontage* Montage = GetCurrentMontage();
+	if (!IsValid(Character) || Payload.Instigator.Get() != Character || !Montage || Payload.OptionalObject.Get() != Montage)
+		return;
+
+	const FAnimMontageInstance* Playing = Character->GetRootMotionAnimMontageInstance();
+	const bool* LockOnHit = AttackWarpTargets.Find(Character->TrackedWarpTargetName);
+	if (LockOnHit && *LockOnHit && Playing && Playing->Montage == Montage && Playing->IsActive() && Payload.EventMagnitude == Playing->GetInstanceID())
+		Character->LockWarpTarget(Character->TrackedWarpTargetName);
+}
+
+// 피벗·접근 등 같은 컴포넌트를 쓰는 다른 동작의 타깃은 소유 목록에 포함되지 않는다.
+void ULMAttackAbility::ClearAttackWarpTargets()
+{
+	if (AttackWarpTargets.IsEmpty()) return;
+	if (ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter()))
+	{
+		if (UMotionWarpingComponent* Warping = Character->FindComponentByClass<UMotionWarpingComponent>())
+		{
+			for (const auto& Entry : AttackWarpTargets)
+			{
+				Character->LockWarpTarget(Entry.Key);
+				Warping->RemoveWarpTarget(Entry.Key);
+			}
+		}
+	}
+	AttackWarpTargets.Reset();
+}
+
 /** 몽타주를 시작하고 완료 / 중단 / 실패를 이 능력의 종료와 연결한다. */
 bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSection, float RootMotionTranslationScale)
 {
@@ -123,6 +212,7 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 	// 같은 능력이 다른 몽타주를 시작하면 이전 판정을 먼저 닫는다.
 	ResetParryState();
 	StopWeaponHitTrace();
+	ClearAttackWarpTargets();
 
 	// 첫 루트 이동 전에 목적지와 충돌 응답을 준비한다. 실패한 왕복은 원본 이동으로 재생하지 않는다.
 	if (!PrepareAttackMovement(Montage, StartSection))
@@ -144,6 +234,9 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 		{
 			ParryAnim = PlayingAnim;
 			ParryMontageId = PlayingInstance->GetInstanceID();
+			// 실제 재생이 확인된 보스 패턴만 소비하며 뒤이어 생성되는 트레이스에 시전 번호를 넘긴다.
+			if (ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(GetAttackCharacter()))
+				Boss->OnPatternMontageStarted(GetCurrentAbilitySpecHandle(), GetClass());
 		}
 	}
 
@@ -269,8 +362,9 @@ void ULMAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, const
 		return;
 	}
 
-	// 실제 종료가 지연돼도 이 실행의 패링 창은 바로 닫는다.
+	// 실제 종료가 지연돼도 이 공격이 소유한 패링 창과 워프 목표는 바로 해제한다.
 	ResetParryState();
+	ClearAttackWarpTargets();
 	SetSpecialPrepareWindow(false);
 
 	if (ScopeLockCount > 0)

@@ -57,6 +57,14 @@ protected:
 	/** 몽타주를 시작하고 완료·중단·실패를 이 능력의 종료와 연결한다. */
 	UFUNCTION(BlueprintCallable, Category = "LM|Attack")
 	bool PlayAttackMontage(UAnimMontage* Montage, FName StartSection, float RootMotionTranslationScale = 1.0f);
+
+	// 현재 공격의 워프 노티파이가 넘긴 구간에 조준 대상과 접촉 위치를 등록한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Attack|Motion Warping")
+	void RegisterAttackWarp(const FGameplayEventData& Payload, AActor* TargetActor, FName RotationOnlyTarget = NAME_None);
+
+	// 이 공격의 타격창이 열리면 근접 워프의 조준을 마지막 위치에 고정한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Attack|Motion Warping")
+	void LockAttackWarp(const FGameplayEventData& Payload);
 	
 	/** 공격을 시작할 수 있는 이동 상태 조건. 기본값은 지상이며, 낙하 공격은 Airborne으로 설정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack")
@@ -131,6 +139,12 @@ protected:
 	float RoundTripWindupDistance = 140.893f;
 
 private:
+	// 이 공격이 등록한 이름과 타격 때 고정할지 여부를 함께 보관한다.
+	TMap<FName, bool> AttackWarpTargets;
+
+	// 종료·취소·몽타주 교체 때 이 공격이 등록한 목표만 워핑 컴포넌트에서 지운다.
+	void ClearAttackWarpTargets();
+
 	// 기존 일반 섹션 이동과 특수 첫 타격이 같은 전환 검증을 사용한다.
 	bool TryJumpAttackSection(FName SectionName, bool bSpendSpecialCharge);
 

@@ -1,6 +1,8 @@
 #include "LMUI/LMQTEWidget.h"
 #include "LMQTE/LMQTEComponent.h"
 #include "LMGameplayTags/LMGameplayTags.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/Widget.h"
 #include "InputCoreTypes.h"
 
@@ -13,6 +15,21 @@ void ULMQTEWidget::InitializeQTE(ULMQTEComponent* _QTEOwner, int32 _QTERequestId
 	bDragMode = Config.InteractionTag == LMGameplayTags::QTE_Interaction_Drag;
 	bDragging = false;
 	SetVisibility(bDragMode ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+	if (Config.ScreenPosition.IsSet())
+	{
+		UCanvasPanelSlot* CardSlot = UWidgetLayoutLibrary::SlotAsCanvasSlot(GetWidgetFromName(TEXT("QTECard")));
+		if (ensureMsgf(CardSlot, TEXT("%s: Place QTECard in a Canvas Panel to position a phase prompt."), *GetName()))
+		{
+			// 같은 비율로 카드도 정렬해 (0,0)과 (1,1)에서도 링과 안내가 화면 안에 보이게 한다.
+			FAnchorData Layout = CardSlot->GetLayout();
+			Layout.Anchors.Minimum = Config.ScreenPosition.GetValue();
+			Layout.Anchors.Maximum = Layout.Anchors.Minimum;
+			Layout.Alignment = Layout.Anchors.Minimum;
+			Layout.Offsets.Left = 0.0f;
+			Layout.Offsets.Top = 0.0f;
+			CardSlot->SetLayout(Layout);
+		}
+	}
 	OnQTEStarted(Config);
 }
 

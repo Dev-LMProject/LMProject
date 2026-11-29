@@ -53,6 +53,9 @@ public:
 	// 플레이어 카메라 매니저 클래스를 지정한다.
 	ALMPlayerController();
 
+	// 리듬 QTE에서 실제로 눌린 키와 마우스 버튼을 이동·공격 입력보다 먼저 판정한다.
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+
 	// 모든 장면이 같은 QTE 판정과 입력을 사용하도록 반환한다.
 	UFUNCTION(BlueprintPure, Category = "LM|QTE")
 	ULMQTEComponent* GetQTEComponent() const;

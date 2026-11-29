@@ -12,6 +12,8 @@ namespace LMGameplayTags
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Mash);
 	// 지정 영역의 포인터 드래그 판정.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Drag);
+	// 원이 겹치는 박자에 표시된 키를 누르는 판정.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Rhythm);
 	// 허용된 연출의 생존 타격.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage_SceneHit);
 	// 허용된 연출의 결정타.
