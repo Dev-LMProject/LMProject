@@ -13,6 +13,7 @@ class USkeletalMeshComponent;
 
 struct FGameplayTag;
 struct FGameplayEffectSpec;
+struct FLMTraceSocketPair;
 
 /** 전투 진영을 구분하며 중립 대상은 자동 적대 관계에서 제외한다. */
 UENUM(BlueprintType)
@@ -71,6 +72,9 @@ public:
 	// 몽타주 첫 슬롯의 소켓 접촉점을 원본 루트 모션으로 평가하고 워프 종료 시 발 기준 오프셋을 반환한다.
 	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "LM|Combat|Motion Warping")
 	bool TryCalculateMotionWarpingOffset(const UAnimMontage* Montage, const USkeletalMeshComponent* SocketMesh, FName StartSocket, FName EndSocket, float WarpEndTime, float ContactTime, float ContactFraction, FVector& OutOffset) const;
+
+	// 타격 판정과 워프가 같은 본체 또는 포즈를 공유하는 무기 메시의 소켓을 사용하게 한다.
+	USkeletalMeshComponent* FindTraceSocketMesh(TConstArrayView<FLMTraceSocketPair> SocketPairs) const;
 
 	// 이 캐릭터의 회피 GA가 재생할 몽타주다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge")

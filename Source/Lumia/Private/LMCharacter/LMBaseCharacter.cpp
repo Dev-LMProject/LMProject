@@ -437,6 +437,31 @@ bool ALMBaseCharacter::CanReceiveAttackFrom(const ALMBaseCharacter* Attacker) co
 	return bCanReceiveCombatDamage && IsHostileTo(Attacker) && IsAliveForCombat() && Attacker->IsAliveForCombat();
 }
 
+// 모든 소켓 쌍이 있는 본체를 우선하고, 같은 포즈를 쓰는 무기 메시까지 확인한다.
+USkeletalMeshComponent* ALMBaseCharacter::FindTraceSocketMesh(TConstArrayView<FLMTraceSocketPair> SocketPairs) const
+{
+	USkeletalMeshComponent* BodyMesh = GetMesh();
+	if (!IsValid(BodyMesh) || SocketPairs.IsEmpty()) return nullptr;
+
+	const auto HasSockets = [SocketPairs](const USkeletalMeshComponent& CandidateMesh)
+	{
+		for (const FLMTraceSocketPair& Pair : SocketPairs)
+		{
+			if (Pair.StartSocket == Pair.EndSocket || !CandidateMesh.DoesSocketExist(Pair.StartSocket) || !CandidateMesh.DoesSocketExist(Pair.EndSocket))
+				return false;
+		}
+		return true;
+	};
+	if (HasSockets(*BodyMesh)) return BodyMesh;
+
+	for (USkeletalMeshComponent* Follower : TInlineComponentArray<USkeletalMeshComponent*>(this))
+	{
+		if (IsValid(Follower) && Follower->LeaderPoseComponent.Get() == BodyMesh && HasSockets(*Follower))
+			return Follower;
+	}
+	return nullptr;
+}
+
 // 실제 소켓 쌍의 접촉점을 샘플링하고 워프 종료 시점의 캡슐 발 좌표계로 변환한다.
 bool ALMBaseCharacter::TryCalculateMotionWarpingOffset(const UAnimMontage* Montage, const USkeletalMeshComponent* SocketMesh, FName StartSocket, FName EndSocket, float WarpEndTime, float ContactTime, float ContactFraction, FVector& OutOffset) const
 {

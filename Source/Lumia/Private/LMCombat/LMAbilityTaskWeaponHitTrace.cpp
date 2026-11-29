@@ -25,37 +25,6 @@
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "Templates/UnrealTemplate.h"
 
-namespace
-{
-    // 타격창의 모든 소켓 쌍을 한 메시에서 읽을 수 있는지 확인한다.
-    bool HasSocketPairs(const USkeletalMeshComponent& Mesh, TConstArrayView<FLMTraceSocketPair> SocketPairs)
-    {
-        for (const FLMTraceSocketPair& Pair : SocketPairs)
-        {
-            if (Pair.StartSocket == Pair.EndSocket || !Mesh.DoesSocketExist(Pair.StartSocket) || !Mesh.DoesSocketExist(Pair.EndSocket))
-                return false;
-        }
-
-        return true;
-    }
-
-    // 본체를 먼저 확인하고 같은 포즈를 따르는 무기 메시에서 소켓을 찾는다.
-    USkeletalMeshComponent* FindSocketMesh(const ALMBaseCharacter& Character, USkeletalMeshComponent& PoseMesh, TConstArrayView<FLMTraceSocketPair> SocketPairs)
-    {
-        if (HasSocketPairs(PoseMesh, SocketPairs))
-            return &PoseMesh;
-
-        const TInlineComponentArray<USkeletalMeshComponent*> Meshes(&Character);
-        for (USkeletalMeshComponent* Mesh : Meshes)
-        {
-            if (IsValid(Mesh) && Mesh->LeaderPoseComponent.Get() == &PoseMesh && HasSocketPairs(*Mesh, SocketPairs))
-                return Mesh;
-        }
-
-        return nullptr;
-    }
-}
-
 /** 입력만 보관하고 실제 검증과 이벤트 연결은 Activate에서 수행한다. */
 ULMAbilityTaskWeaponHitTrace* ULMAbilityTaskWeaponHitTrace::CreateWeaponHitTraceTask(UGameplayAbility* OwningAbility, UAnimMontage* InAttackMontage, ULMAttackData* InAttackData)
 {
@@ -109,7 +78,7 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
         TConstArrayView<FLMTraceSocketPair> SocketPairs(WindowData->TraceSocketPairs);
         if (SocketPairs.IsEmpty()) SocketPairs = MakeArrayView(&DefaultPair, 1);
 
-        USkeletalMeshComponent* SocketMesh = FindSocketMesh(*AttackerCharacter.Get(), *AttackerMesh.Get(), SocketPairs);
+        USkeletalMeshComponent* SocketMesh = AttackerCharacter->FindTraceSocketMesh(SocketPairs);
         if (!SocketMesh)
         {
             StopTraceWithWarning(TEXT("Each socket pair needs distinct start and end sockets, and all pairs must be on the same body or pose follower mesh."));
