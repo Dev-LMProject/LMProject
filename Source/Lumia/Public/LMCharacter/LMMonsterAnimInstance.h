@@ -4,7 +4,7 @@
 #include "Animation/AnimInstance.h"
 #include "LMMonsterAnimInstance.generated.h"
 
-class ALMFieldMonsterCharacter;
+class ALMBaseCharacter;
 
 // 몬스터의 실제 이동과 반응을 AnimBP에 전달하는 표시용 값이다.
 USTRUCT(BlueprintType)
@@ -52,5 +52,5 @@ public:
 
 private:
 	// 이전 이동 표시가 어느 몬스터의 값인지 구분하며 수명을 유지하지 않는다.
-	TWeakObjectPtr<ALMFieldMonsterCharacter> CachedMonster;
+	TWeakObjectPtr<ALMBaseCharacter> CachedMonster;
 };

@@ -1,5 +1,8 @@
 ﻿#include "LMCharacter/LMMonsterAnimInstance.h"
+#include "AbilitySystemComponent.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
+#include "LMGameplayTags/LMGameplayTags.h"
 
 // 애니메이션 재초기화 시 이전 소유자와 표시 값을 비운다.
 void ULMMonsterAnimInstance::NativeInitializeAnimation()
@@ -16,10 +19,11 @@ void ULMMonsterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
 
-	ALMFieldMonsterCharacter* Monster = Cast<ALMFieldMonsterCharacter>(TryGetPawnOwner());
+	ALMBaseCharacter* Monster = Cast<ALMBaseCharacter>(TryGetPawnOwner());
+	const ALMFieldMonsterCharacter* FieldMonster = Cast<ALMFieldMonsterCharacter>(Monster);
 
 	// 소유자가 없거나 파괴 중이면 이전 프레임의 표시 값을 남기지 않는다.
-	if (!IsValid(Monster) || Monster->IsActorBeingDestroyed())
+	if (!IsValid(Monster) || Monster->IsActorBeingDestroyed() || (!FieldMonster && !Monster->IsA<ALMBossMonsterCharacter>()))
 	{
 		CachedMonster.Reset();
 		Locomotion = FLMMonsterLocomotionFrame();
@@ -37,10 +41,20 @@ void ULMMonsterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	// 이동 허가나 목표 속도가 아닌 실제 수평 속도와 확정된 반응 상태를 읽는다.
 	Locomotion.MoveSpeed = static_cast<float>(Velocity.Size2D());
-	Locomotion.bHitReacting = Monster->IsHitReacting();
-	Locomotion.bParryRetreating = Monster->IsParryRetreating();
-	Locomotion.bGroggy = Monster->IsGroggy();
-	Locomotion.bDead = Monster->IsDead();
+	if (FieldMonster)
+	{
+		Locomotion.bHitReacting = FieldMonster->IsHitReacting();
+		Locomotion.bParryRetreating = FieldMonster->IsParryRetreating();
+		Locomotion.bGroggy = FieldMonster->IsGroggy();
+		Locomotion.bDead = FieldMonster->IsDead();
+	}
+	else
+	{
+		// 첫 체력 소진은 페이즈 전환이므로, 보스의 기절과 사망은 실제 전투 태그로 구분한다.
+		const UAbilitySystemComponent* Abilities = Monster->GetAbilitySystemComponent();
+		Locomotion.bGroggy = Abilities && Abilities->HasMatchingGameplayTag(LMGameplayTags::State_Stunned);
+		Locomotion.bDead = Abilities && Abilities->HasMatchingGameplayTag(LMGameplayTags::State_Dead);
+	}
 
 	// 서로 다른 진입·종료 속도로 정지 부근의 반복 전환을 막는다.
 	if (Locomotion.MoveSpeed >= 10.0f)
