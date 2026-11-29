@@ -1,5 +1,6 @@
 ﻿#include "LMComponent/LMScanComponent.h"
 #include "LMComponent/LMInteractionComponent.h"
+#include "LMInterface/LMBreakable.h"
 #include "LMCamera/LMPostProcessCameraModifier.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -20,6 +21,7 @@ ULMScanComponent::ULMScanComponent()
 	// ...
 }
 
+// 범위 안의 장치와 단서를 한 번씩 강조하고 원래 렌더링 상태를 보관한다.
 bool ULMScanComponent::StartScan()
 {
 	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
@@ -41,12 +43,12 @@ bool ULMScanComponent::StartScan()
 	TMap<AActor*, int32> Highlights;
 	for (AActor* Target : Targets)
 	{
+		if (Target->IsHidden()) continue;
 		const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
-		if (!IsValid(Interaction) || Target->IsHidden()) continue;
-		const int32 Stencil = FMath::IsWithinInclusive(Interaction->ScanColorId, 1, 255)
+		const int32 Stencil = IsValid(Interaction) && FMath::IsWithinInclusive(Interaction->ScanColorId, 1, 255)
 			? Interaction->ScanColorId : ScanStencilValue;
 		Highlights.Add(Target, Stencil);
-		AActor* Clue = Interaction->ScanClueActor;
+		AActor* Clue = IsValid(Interaction) ? Interaction->ScanClueActor.Get() : nullptr;
 		if (IsValid(Clue) && !Clue->IsHidden() && Clue->GetLevel() == Target->GetLevel())
 			Highlights.FindOrAdd(Clue, Stencil);
 	}
@@ -100,6 +102,7 @@ void ULMScanComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 
 
+// 상호작용 센서, 밟기 영역, 아직 부술 수 있는 본체를 같은 반경에서 찾는다.
 TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 {
 	TArray<AActor*> Targets;
@@ -117,22 +120,28 @@ TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 	
 	FCollisionObjectQueryParams ObjectParams;
 	ObjectParams.AddObjectTypesToQuery(ECC_GameTraceChannel2);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(LMScan),false,OwnerActor);
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByObjectType(Overlaps,ScanOrigin,FQuat::Identity,ObjectParams,FCollisionShape::MakeSphere(ScanRadius),QueryParams);
 	
+	static const FName ScanTargetTag(TEXT("LMScanTarget"));
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		AActor* Target = Overlap.GetActor();
-
-		if (!IsValid(Target) || Target == OwnerActor)
+		const UPrimitiveComponent* HitBody = Overlap.GetComponent();
+		if (!IsValid(Target) || Target == OwnerActor || !IsValid(HitBody))
 		{
 			continue;
 		}
 
-		const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
-
-		if (!Interaction || Overlap.GetComponent() != Interaction->GetDetectionCollision())
+		if (HitBody->GetCollisionObjectType() == ECC_GameTraceChannel2)
+		{
+			const ULMInteractionComponent* Interaction = Target->FindComponentByClass<ULMInteractionComponent>();
+			if (!IsValid(Interaction) || HitBody != Interaction->GetDetectionCollision()) continue;
+		}
+		// 발판은 지정된 밟기 영역, 파괴물은 아직 타격할 수 있는 본체만 스캔에 사용한다.
+		else if (!HitBody->ComponentHasTag(ScanTargetTag) && !ILMBreakable::IsHitBody(Target, HitBody, ECC_GameTraceChannel3))
 		{
 			continue;
 		}
