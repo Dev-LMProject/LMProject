@@ -104,7 +104,7 @@ void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 	if (ActiveAttack.IsValid())
 		StopMelee(MeleeRun);
 	else if (ULMAttackAbility* Attack = Cast<ULMAttackAbility>(BossASC->GetAnimatingAbility()))
-		BossASC->CancelAbility(Attack);
+		BossASC->CancelAbilityHandle(Attack->GetCurrentAbilitySpecHandle());
 }
 
 // 태그 카운트 하나만 반납하여 다른 시스템이 소유한 기절은 유지한다.
