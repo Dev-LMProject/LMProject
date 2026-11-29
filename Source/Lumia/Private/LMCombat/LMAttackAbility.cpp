@@ -101,7 +101,11 @@ void ULMAttackAbility::RegisterAttackWarp(const FGameplayEventData& Payload, AAc
 
 	const FName TargetName = Warp->WarpTargetName;
 	if (!AttackWarpTargets.Contains(TargetName) && Warping->FindWarpTarget(TargetName))
+	{
+		// 다른 동작의 목표를 따라가지 않도록 이번 워핑 구간만 끈다.
+		Warp->SetState(ERootMotionModifierState::Disabled);
 		return;
+	}
 
 	// 회전 전용 구간은 접촉 소켓이 필요 없고 기존 GA의 회전 전용 이름도 그대로 지원한다.
 	const bool bUseContact = Warp->bWarpTranslation && TargetName != RotationOnlyTarget;
