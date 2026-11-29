@@ -10,10 +10,12 @@
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
+#include "LMCombat/LMAttackData.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "TimerManager.h"
 #include "LMUI/LMQTEWidget.h"
+#include "LMUI/LMRuntimeRhythmWidget.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -22,6 +24,13 @@ namespace
 	const FName BossParriedEvent(TEXT("BossParried"));
 	const FName BossBaseMachine(TEXT("BossBase"));
 	const FName LocomotionState(TEXT("Locomotion"));
+
+	// 리듬 QTE는 전부 놓쳐도 3초를 보장하고 맞힌 노트마다 0.5초씩 더한다.
+	constexpr float GetParryRhythmGroggySeconds(int32 SuccessfulNotes)
+	{
+		return 3.0f + 0.5f * SuccessfulNotes;
+	}
+	static_assert(GetParryRhythmGroggySeconds(0) == 3.0f && GetParryRhythmGroggySeconds(1) == 3.5f && GetParryRhythmGroggySeconds(4) == 5.0f);
 }
 
 // 배치되거나 스폰된 시길룸에 AI가 빙의하도록 하고 몸체 수명의 전투 객체를 생성한다.
@@ -30,6 +39,10 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	CombatTeam = ELMCombatTeam::Enemy;
 	static ConstructorHelpers::FClassFinder<ULMQTEWidget> PressWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEPress"));
 	PhasePressWidget = PressWidget.Class;
+	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
+	ParryRhythmWidget = RhythmWidget.Class;
+	static ConstructorHelpers::FObjectFinder<ULMAttackData> RhythmAttackData(TEXT("/Game/LMCharacter/LMPlayer/Data/LMAttackData/DA_LM_PlayerParryRhythmHit.DA_LM_PlayerParryRhythmHit"));
+	ParryRhythmAttackData = RhythmAttackData.Object;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	BossASC = CreateDefaultSubobject<ULMAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	BossASC->SetIsReplicated(false);
@@ -135,11 +148,32 @@ void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 		Anim->ClearTransitionEvents(BossHitEvent);
 		Anim->RequestTransitionEvent(BossParriedEvent, GroggyDuration, ETransitionRequestQueueMode::Shared, ETransitionRequestOverwriteMode::Overwrite);
 	}
-	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
 	if (ActiveAttack.IsValid())
 		StopMelee(MeleeRun);
 	else if (ULMAttackAbility* Attack = Cast<ULMAttackAbility>(BossASC->GetAnimatingAbility()))
 		BossASC->CancelAbilityHandle(Attack->GetCurrentAbilitySpecHandle());
+
+	// 세 번째 패링은 리듬 입력이 끝난 뒤부터 그로기 시간을 잰다.
+	if (!bParryGroggy) return;
+	if (!bInPhaseTwo && EncounterPlayer.Get() == ParryingPlayer && ++ParryCount == 3)
+	{
+		if (StartParryRhythm(ParryingPlayer)) return;
+		if (!bParryGroggy || !bCombatReady || bInPhaseBreak || bInPhaseTwo) return;
+		// 입력 창을 열 수 없어도 기본 3초를 주고 다음 패링에서 리듬을 다시 시도한다.
+		ParryCount = 2;
+		HoldParryRhythmGroggy(0);
+		return;
+	}
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
+}
+
+// 연출이 돌려준 보스에 그로기 포즈를 다시 요청하고 기존 기절 태그의 해제만 예약한다.
+void ALMBossMonsterCharacter::HoldParryRhythmGroggy(int32 SuccessfulNotes)
+{
+	const float Duration = GetParryRhythmGroggySeconds(SuccessfulNotes);
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		Anim->RequestTransitionEvent(BossParriedEvent, Duration, ETransitionRequestQueueMode::Shared, ETransitionRequestOverwriteMode::Overwrite);
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ThisClass::EndParryGroggy, Duration);
 }
 
 // 태그 카운트 하나만 반납하여 다른 시스템이 소유한 기절은 유지한다.
@@ -246,6 +280,7 @@ void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
 	bInPhaseBreak = false;
+	ClearParryRhythm();
 	ClearPhasePrompt();
 	if (BossAttributes && DamageHandle.IsValid())
 		BossAttributes->OnDamageApplied.Remove(DamageHandle);

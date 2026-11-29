@@ -22,6 +22,7 @@ void ALMBossMonsterCharacter::BeginPhaseBreak()
 	if (!bCombatReady || bInPhaseBreak || bInPhaseTwo || !EncounterPlayer.IsValid()) return;
 	// 종료 알림으로 다른 태스크가 즉시 진입해도 1페이즈 공격을 다시 열지 않는다.
 	bInPhaseBreak = true;
+	ClearParryRhythm();
 	EndParryGroggy();
 	if (AAIController* BossController = Cast<AAIController>(GetController()))
 	{
@@ -51,6 +52,7 @@ void ALMBossMonsterCharacter::BeginPhaseBreak()
 		Player->GetCharacterMovement()->StopMovementImmediately();
 		PhaseQTE = InputController->GetQTEComponent();
 	}
+	// 패링 QTE의 위젯 또는 카메라 콜백 안에서 체력이 소진돼도 정리가 끝난 다음 장면을 시작한다.
 	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartPhaseSequence);
 }
 

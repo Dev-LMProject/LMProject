@@ -20,6 +20,7 @@ class ULMCombatAttributeSet;
 
 class ULMQTEComponent;
 class ULMQTEWidget;
+class ULMRuntimeRhythmWidget;
 
 // 시퀀서 이벤트 키 하나의 이름과 입력, 화면 위치 및 판정이다.
 USTRUCT(BlueprintType)
@@ -174,8 +175,49 @@ private:
 	// 유효한 일반 피해를 받은 대기·이동 중의 보스에만 피격 포즈를 요청한다.
 	void OnBossDamaged(float ActualDamage, bool bHealthDepleted);
 
+	// 세 번째 패링은 QTE가 끝난 시점부터 성공한 노트 수만큼 그로기를 연장한다.
+	void HoldParryRhythmGroggy(int32 SuccessfulNotes);
+
 	// 이번 패링이 소유한 기절 태그와 타이머만 정리한다.
 	void EndParryGroggy();
+
+	// 세 번째 패링에서 플레이어 입력과 선택한 시퀀스를 함께 연다.
+	bool StartParryRhythm(ALMPlayerCharacter* ParryingPlayer);
+
+	// 이번 보스가 소유한 입력과 시퀀스만 닫고 다음 세 번의 패링을 준비한다.
+	void ClearParryRhythm();
+
+	// 자연 종료와 외부 중단을 현재 리듬 요청에 전달한다.
+	UFUNCTION()
+	void HandleParrySequenceEnded(ULevelSequence* Sequence, bool bCompleted);
+
+	// 이번 요청에서 맞힌 노트로 그로기 시간을 정하고 정상 종료 시 특수기 피해를 적용한다.
+	UFUNCTION()
+	void HandleParryRhythmFinished(int32 RequestId, ELMQTEResult Result, int32 SuccessfulNotes, int32 TotalNotes);
+
+	// 시퀀스가 비어 있으면 같은 악보를 화면에서 독립 재생한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
+	TObjectPtr<ULevelSequence> ParryRhythmSequence;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
+	TSubclassOf<ULMRuntimeRhythmWidget> ParryRhythmWidget;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
+	FLMRhythmQTESettings ParryRhythmSettings;
+
+	// 패링 특수기의 기본 피해와 명중 효과를 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
+	TObjectPtr<ULMAttackData> ParryRhythmAttackData;
+
+	UPROPERTY(VisibleInstanceOnly, Transient, Category = "LM|Boss|Parry Rhythm")
+	int32 ParryCount = 0;
+
+	UPROPERTY(VisibleInstanceOnly, Transient, Category = "LM|Boss|Parry Rhythm")
+	int32 ParryRhythmRequestId = INDEX_NONE;
+
+	TWeakObjectPtr<ULMQTEComponent> ParryRhythmQTE;
+	TWeakObjectPtr<ALMPlayerCameraManager> ParryRhythmCamera;
+	TWeakObjectPtr<ULevelSequencePlayer> ParryRhythmSequencePlayer;
 
 	FTimerHandle GroggyTimer;
 	FDelegateHandle DamageHandle;
