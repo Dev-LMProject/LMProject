@@ -2,6 +2,8 @@
 
 #include "Abilities/GameplayAbilityTypes.h"
 #include "AIController.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimStateMachineTypes.h"
 #include "Components/CapsuleComponent.h"
 #include "GameplayAbilitySpec.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -9,6 +11,16 @@
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
 #include "LMCombat/LMCombatAttributeSet.h"
+#include "LMGameplayTags/LMGameplayTags.h"
+#include "TimerManager.h"
+
+namespace
+{
+	const FName BossHitEvent(TEXT("BossHit"));
+	const FName BossParriedEvent(TEXT("BossParried"));
+	const FName BossBaseMachine(TEXT("BossBase"));
+	const FName LocomotionState(TEXT("Locomotion"));
+}
 
 // 배치되거나 스폰된 시길룸에 AI가 빙의하도록 하고 몸체 수명의 전투 객체를 생성한다.
 ALMBossMonsterCharacter::ALMBossMonsterCharacter()
@@ -35,6 +47,7 @@ void ALMBossMonsterCharacter::BeginPlay()
 	if (!ensureMsgf(IsValid(AttackSet.Get()), TEXT("%s: Assign an Attack Set in the boss Blueprint."), *GetName()))
 		return;
 
+	DamageHandle = BossAttributes->OnDamageApplied.AddUObject(this, &ALMBossMonsterCharacter::OnBossDamaged);
 	AttackSet->GiveAbilities(BossASC.Get(), this, GrantedAttacks);
 	bCombatReady = !GrantedAttacks.Handles.IsEmpty();
 	if (bCombatReady)
@@ -49,6 +62,62 @@ bool ALMBossMonsterCharacter::TrySetApproachSpeed(bool bChase)
 
 	GetCharacterMovement()->MaxWalkSpeed = bChase ? ChaseSpeed : WalkSpeed;
 	return true;
+}
+
+// 실제 HP가 감소했을 때만 ABP의 짧은 피격 전환을 요청한다. 공격 중 발생한 타격은 보관하지 않는다.
+void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepleted)
+{
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (bHealthDepleted)
+	{
+		// 첫 HP 소진은 페이즈 전환 담당자가 처리하도록 전투 반응만 닫는다.
+		if (Anim)
+			Anim->ClearTransitionEvents(BossHitEvent);
+		EndParryGroggy();
+		return;
+	}
+	if (!Anim || ActualDamage <= 0.0f || !bCombatReady || ActiveAttack.IsValid() || IsMovementBlockedByAbilities() || BossASC->GetAnimatingAbility() || Anim->IsAnyMontagePlaying()) return;
+	// 피격 중 다시 맞더라도 복귀 직후에 이전 타격이 뒤늦게 재생되지 않게 한다.
+	if (Anim->GetCurrentStateName(Anim->GetStateMachineIndex(BossBaseMachine)) == LocomotionState)
+		Anim->RequestTransitionEvent(BossHitEvent, 0.15, ETransitionRequestQueueMode::Shared, ETransitionRequestOverwriteMode::Ignore);
+}
+
+// 공격자가 받은 실제 패링 결과로 그로기를 건 뒤 진행 중인 공격과 추격을 닫는다.
+void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
+{
+	if (!HasAuthority() || !bCombatReady || bParryGroggy || !IsValid(Cast<ALMPlayerCharacter>(Parrier)) || !IsAliveForCombat()) return;
+
+	// 취소 알림으로 StateTree가 다시 진입해도 다음 공격을 시작할 수 없도록 먼저 잠근다.
+	bParryGroggy = true;
+	BossASC->AddLooseGameplayTag(LMGameplayTags::State_Stunned);
+	GetCharacterMovement()->MaxWalkSpeed = 0.0f;
+	if (AAIController* AI = Cast<AAIController>(GetController()))
+		AI->StopMovement();
+	GetCharacterMovement()->StopMovementImmediately();
+	const float GroggyDuration = FMath::Max(ParryGroggySeconds, 0.1f);
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+	{
+		Anim->ClearTransitionEvents(BossHitEvent);
+		Anim->RequestTransitionEvent(BossParriedEvent, GroggyDuration, ETransitionRequestQueueMode::Shared, ETransitionRequestOverwriteMode::Overwrite);
+	}
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
+	if (ActiveAttack.IsValid())
+		StopMelee(MeleeRun);
+	else if (ULMAttackAbility* Attack = Cast<ULMAttackAbility>(BossASC->GetAnimatingAbility()))
+		BossASC->CancelAbility(Attack);
+}
+
+// 태그 카운트 하나만 반납하여 다른 시스템이 소유한 기절은 유지한다.
+void ALMBossMonsterCharacter::EndParryGroggy()
+{
+	if (!bParryGroggy) return;
+	GetWorldTimerManager().ClearTimer(GroggyTimer);
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		Anim->ClearTransitionEvents(BossParriedEvent);
+	bParryGroggy = false;
+	BossASC->RemoveLooseGameplayTag(LMGameplayTags::State_Stunned);
+	if (bCombatReady && IsAliveForCombat() && !IsMovementBlockedByAbilities() && !IsMovementControlledByAbilities())
+		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 }
 
 // 실제 공격 거리와 시야를 확인하고 시길룸의 공격 세트에서 요청한 능력을 시작한다.
@@ -104,6 +173,9 @@ int64 ALMBossMonsterCharacter::TryStartMelee(ALMPlayerCharacter* _TargetPlayer, 
 		FinishMelee(StartedRun, ELMBossMonsterMeleeResult::Failed);
 		return 0;
 	}
+	// 공격 직전 프레임에 요청된 피격이 공격 종료 뒤에 재생되지 않게 한다.
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		Anim->ClearTransitionEvents(BossHitEvent);
 	return StartedRun;
 }
 
@@ -139,6 +211,9 @@ void ALMBossMonsterCharacter::StopMelee(int64 _Run)
 void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
+	if (BossAttributes && DamageHandle.IsValid())
+		BossAttributes->OnDamageApplied.Remove(DamageHandle);
+	EndParryGroggy();
 	StopMelee(MeleeRun);
 	GrantedAttacks.RemoveFromAbilitySystem();
 	Super::EndPlay(EndPlayReason);

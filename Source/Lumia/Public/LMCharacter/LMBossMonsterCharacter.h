@@ -65,11 +65,17 @@ protected:
 	// 시길룸을 ASC에 연결하고 공격 세트를 부여한다.
 	virtual void BeginPlay() override;
 
+	// 플레이어가 보스의 공격을 패링하면 이동과 공격을 중단하고 그로기를 시작한다.
+	virtual void ReceiveParryReaction(ALMBaseCharacter* Parrier) override;
+
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Movement", meta = (ClampMin = "1", Units = "cm/s"))
 	float WalkSpeed = 300.0f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Movement", meta = (ClampMin = "1", Units = "cm/s"))
 	float ChaseSpeed = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Reaction", meta = (ClampMin = "0.1", Units = "s"))
+	float ParryGroggySeconds = 2.0f;
 
 	// 실행 중인 공격과 이 몸체가 부여한 능력을 정리한다.
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -90,6 +96,15 @@ private:
 	UPROPERTY(Transient)
 	FLMAbilitySetGrantedHandles GrantedAttacks;
 
+	// 유효한 일반 피해를 받은 대기·이동 중의 보스에만 피격 포즈를 요청한다.
+	void OnBossDamaged(float ActualDamage, bool bHealthDepleted);
+
+	// 이번 패링이 소유한 기절 태그와 타이머만 정리한다.
+	void EndParryGroggy();
+
+	FTimerHandle GroggyTimer;
+	FDelegateHandle DamageHandle;
+	bool bParryGroggy = false;
 	int64 MeleeRun = 0;
 	ELMBossMonsterMeleeResult MeleeResult = ELMBossMonsterMeleeResult::Failed;
 	FGameplayAbilitySpecHandle ActiveAttack;
