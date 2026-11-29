@@ -48,7 +48,7 @@ private:
 	void OnRecordOpened(bool bIssueLog);
 	// 월드 모니터 BP에 준비된 상태 화면을 선택한다.
 	void SetArchivePage(int32 Page) const;
-	// 목표와 스토리 자막을 별도 줄에 표시한다.
+	// 한 번에 한 문장만 표시하고 플레이어 행동이 끝나면 공개 해설을 이어 간다.
 	void ShowLine(const FText& Message, bool bGoal = false);
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
 	TObjectPtr<UBoxComponent> Entrance;
@@ -60,8 +60,6 @@ private:
 	TObjectPtr<AActor> Capsule;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TObjectPtr<AActor> PlantedSprout;
-	UPROPERTY(EditInstanceOnly, Category="Presentation")
-	TObjectPtr<ALight> GrowLight;
 	UPROPERTY(EditAnywhere, Category="Presentation", meta=(ClampMin="0.1", Units="s"))
 	float GrowthSeconds = 4.f;
 	UPROPERTY(EditInstanceOnly, Category="Archive")
@@ -83,9 +81,9 @@ private:
 	float GrowthProgress = 0.f;
 	TSharedPtr<SWidget> Captions;
 	TSharedPtr<STextBlock> Speech;
-	TSharedPtr<STextBlock> Goal;
-	FTimerHandle ReadingTimer, SpeechTimer, GoalTimer;
+	FTimerHandle ReadingTimer, SpeechTimer;
 	int32 ReadingIndex = 0;
+	bool bShowingReading = false;
 	bool bEntered = false;
 	bool bPresented = false;
 	bool bRevealed = false;
