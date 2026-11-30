@@ -2,8 +2,10 @@
 
 #include "Components/Button.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
-#include "Components/WidgetSwitcher.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Engine/GameInstance.h"
 #include "InputCoreTypes.h"
 #include "LMPlayer/LMLoreInventorySubsystem.h"
@@ -11,6 +13,7 @@
 #include "LMUI/LMLoreData.h"
 #include "LMUI/LMLoreInventoryRow.h"
 #include "LMUI/LMLoreWidget.h"
+#include "UObject/StrongObjectPtr.h"
 
 // 로어가 한 건도 없어도 인벤토리가 닫기 키를 받게 한다.
 ULMLoreInventoryWidget::ULMLoreInventoryWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -22,65 +25,90 @@ ULMLoreInventoryWidget::ULMLoreInventoryWidget(const FObjectInitializer& ObjectI
 bool ULMLoreInventoryWidget::InitializeInventory()
 {
 	// 디자이너 연결이 빠진 창은 열기 전에 취소해 플레이 입력을 유지한다.
-	if (!Pages || Pages->GetChildrenCount() != 1 || !LoreList || !EmptyText || !CloseButton || !RowClass)
+	if (!LoreView || !LoreList || !LoreRows || !EmptyText || !CloseButton || !RowClass)
+		return false;
+	// 디자이너가 목록을 옮길 때 버튼이 스크롤 영역 밖에 연결되는 실수를 바로 알린다.
+	if (!ensureMsgf(LoreRows->GetParent() == LoreList, TEXT("LoreRows must be the content of LoreList.")))
 		return false;
 	const ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
 	if (!Inventory) return false;
 
-	LoreList->ClearChildren();
+	LoreRows->ClearChildren();
 	for (ULMLoreData* Entry : Inventory->GetCollectedLore())
 	{
 		if (!IsValid(Entry)) continue;
 		ULMLoreInventoryRow* Row = CreateWidget<ULMLoreInventoryRow>(this, RowClass);
-		if (!IsValid(Row) || !Row->InitializeRow(Entry, FSimpleDelegate::CreateUObject(this, &ThisClass::ReadLore, TWeakObjectPtr<ULMLoreData>(Entry))))
+		if (!IsValid(Row) || !Row->InitializeRow(Entry, FSimpleDelegate::CreateUObject(this, &ThisClass::ReadLore, TWeakObjectPtr<ULMLoreData>(Entry), TWeakObjectPtr<ULMLoreInventoryRow>(Row))))
 			return false;
-		LoreList->AddChild(Row);
+		if (UVerticalBoxSlot* RowSlot = LoreRows->AddChildToVerticalBox(Row))
+			RowSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+		// 잘못 연결한 첫 카드가 뒤의 정상 기록까지 막지 않도록 표시 가능한 원본을 찾는다.
+		if (!IsValid(ActiveDetail) && Entry->WidgetClass)
+		{
+			ReadLore(TWeakObjectPtr<ULMLoreData>(Entry), TWeakObjectPtr<ULMLoreInventoryRow>(Row));
+			if (bIsClosingInventory) return false;
+		}
 	}
 
-	EmptyText->SetVisibility(LoreList->HasAnyChildren() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	CloseButton->OnClicked.AddUniqueDynamic(this, &ThisClass::CloseInventory);
-	return true;
+	EmptyText->SetVisibility(LoreRows->HasAnyChildren() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	// 기록이 있으면 원래 카드의 닫기 버튼을 쓰고 빈 목록에만 별도 닫기를 남긴다.
+	CloseButton->SetVisibility(IsValid(ActiveDetail) ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	CloseButton->OnClicked.AddUniqueDynamic(this, &ThisClass::RequestCloseInventory);
+	return !bIsClosingInventory;
 }
 
-// 위젯과 데이터가 준비됐을 때만 목록에서 상세 창으로 전환한다.
-void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData)
+// 동일한 카드 클래스는 재사용하여 목록 위치와 카드 틀을 유지한다.
+void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWeakObjectPtr<ULMLoreInventoryRow> Row)
 {
-	if (!IsInViewport() || !LoreData.IsValid() || !LoreData->WidgetClass || Pages->GetNumWidgets() != 1)
+	if (bIsChangingLore || bIsClosingInventory || !LoreData.IsValid() || !Row.IsValid() || !LoreData->WidgetClass || !LoreView)
 		return;
-
-	ULMLoreWidget* Detail = CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass);
-	if (!IsInViewport() || !IsValid(Detail) || !Detail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::ReturnToList, Detail)))
+	if (IsValid(ActiveDetail) && ActiveDetail->IsClosingLore())
 		return;
+	if (SelectedData == LoreData && IsValid(ActiveDetail) && ActiveDetail->GetClass() == LoreData->WidgetClass.Get())
+		return;
+	TGuardValue<bool> ChangingGuard(bIsChangingLore, true);
 
-	// 상세 창의 생성 이벤트가 화면을 닫은 경우 포커스를 다시 가져오지 않는다.
-	Pages->AddChild(Detail);
-	if (IsInViewport() && Detail->GetParent() == Pages)
+	if (IsValid(ActiveDetail) && ActiveDetail->GetClass() == LoreData->WidgetClass.Get())
 	{
-		Pages->SetActiveWidget(Detail);
-		Detail->SetFocus();
+		if (!ActiveDetail->UpdateLore(LoreData.Get())) return;
 	}
+	else
+	{
+		// 다른 외형을 쓰는 기록은 새 카드의 준비가 성공한 뒤 기존 카드를 교체한다.
+		const TStrongObjectPtr<ULMLoreWidget> NextDetail(CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass));
+		if (bIsClosingInventory || !IsValid(NextDetail.Get()) || !NextDetail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseInventory)))
+			return;
+		// 제거될 카드의 Destruct가 기록함 전체를 닫지 않도록 먼저 연결을 해제한다.
+		if (IsValid(ActiveDetail))
+			ActiveDetail->ClearLore();
+		ActiveDetail = NextDetail.Get();
+		LoreView->SetContent(ActiveDetail);
+		if (bIsClosingInventory || !IsValid(ActiveDetail) || LoreView->GetContent() != NextDetail.Get())
+			return;
+	}
+
+	if (SelectedRow.IsValid())
+		SelectedRow->SetSelected(false);
+	SelectedData = LoreData;
+	SelectedRow = Row;
+	if (SelectedRow.IsValid())
+		SelectedRow->SetSelected(true);
 }
 
-// 목록의 스크롤 위치와 일시정지를 유지한 채 상세 창만 제거한다.
-void ULMLoreInventoryWidget::ReturnToList(ULMLoreWidget* Detail)
+// 목록의 닫기 버튼과 ESC가 기존 카드의 닫기 연출을 함께 사용한다.
+void ULMLoreInventoryWidget::RequestCloseInventory()
 {
-	if (!IsValid(Detail)) return;
-	Detail->ClearLore();
-	if (!IsInViewport()) return;
-
-	// 외부에서 상세 창을 먼저 제거했어도 남은 목록에 포커스를 돌려준다.
-	if (Detail->GetParent() == Pages)
-	{
-		Pages->SetActiveWidgetIndex(0);
-		Detail->RemoveFromParent();
-	}
-	if (Pages->GetNumWidgets() == 1)
-		SetFocus();
+	if (bIsClosingInventory) return;
+	if (IsValid(ActiveDetail))
+		ActiveDetail->RequestClose();
+	else
+		CloseInventory();
 }
 
 // 버튼과 키보드 모두 같은 컨트롤러의 닫기 경로를 사용한다.
 void ULMLoreInventoryWidget::CloseInventory()
 {
+	bIsClosingInventory = true;
 	if (ALMPlayerController* LoreController = GetOwningPlayer<ALMPlayerController>())
 		LoreController->CloseLoreWidget(this);
 }
@@ -88,19 +116,25 @@ void ULMLoreInventoryWidget::CloseInventory()
 // 제거 콜백에서도 현재 인벤토리가 소유한 입력만 복원한다.
 void ULMLoreInventoryWidget::NativeDestruct()
 {
+	// 자식 카드의 제거 콜백이 닫기 요청을 중복 전송하지 않도록 끊는다.
+	bIsClosingInventory = true;
+	if (IsValid(ActiveDetail))
+		ActiveDetail->ClearLore();
+	ActiveDetail = nullptr;
+	SelectedData.Reset();
+	SelectedRow.Reset();
+	if (CloseButton)
+		CloseButton->OnClicked.RemoveDynamic(this, &ThisClass::RequestCloseInventory);
 	CloseInventory();
 	Super::NativeDestruct();
 }
 
-// 한 번의 키 입력으로 한 단계만 닫고 상세 창에서는 기존 닫기 연출을 재생한다.
+// 한 번의 ESC로 본문과 목록을 함께 닫고 반복 키 입력은 무시한다.
 FReply ULMLoreInventoryWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	if (InKeyEvent.GetKey() != EKeys::Escape)
 		return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 	if (InKeyEvent.IsRepeat()) return FReply::Handled();
-	if (ULMLoreWidget* Detail = Cast<ULMLoreWidget>(Pages ? Pages->GetActiveWidget() : nullptr))
-		Detail->RequestClose();
-	else
-		CloseInventory();
+	RequestCloseInventory();
 	return FReply::Handled();
 }

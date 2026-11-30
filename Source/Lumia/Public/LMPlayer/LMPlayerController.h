@@ -107,6 +107,9 @@ public:
 	// 상호작용 대상의 로어 창을 열고 게임 입력과 월드를 일시정지한다.
 	bool OpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData);
 
+	// 본문 창 없이 카드를 보관하며 이미 보유한 원본도 처리 성공으로 반환한다.
+	bool CollectLoreCard(ULMLoreData* LoreData);
+
 	// 현재 필드 상세 창이나 인벤토리에서 보낸 닫기 요청만 처리한다.
 	void CloseLoreWidget(UUserWidget* SourceWidget);
 

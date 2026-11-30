@@ -13,11 +13,15 @@
 #include "LMUI/LMInteractionHUDWidget.h"
 #include "LMPlayer/LMPlayerState.h"
 #include "LMCombat/LMCombatAttributeSet.h"
+#include "Components/TextBlock.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 
 // BP의 기존 Construct가 끝난 뒤 표시값을 초기화한다.
 void ULMUserHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	HideLorePickupNotice();
 	if (APlayerController* OwnerController = GetOwningPlayer())
 		OwnerController->OnPossessedPawnChanged.AddUniqueDynamic(this, &ThisClass::HandleGaugePawnChanged);
 	BindSpecialGauge();
@@ -26,10 +30,31 @@ void ULMUserHUDWidget::NativeConstruct()
 // 사라지는 HUD를 향한 콜백을 제거하고 기존 파괴 처리를 이어간다.
 void ULMUserHUDWidget::NativeDestruct()
 {
+	// HUD가 사라진 뒤 이전 획득 안내 타이머가 호출되지 않도록 해제한다.
+	if (UWorld* NoticeWorld = GetWorld())
+		NoticeWorld->GetTimerManager().ClearTimer(LorePickupTimer);
 	if (APlayerController* OwnerController = GetOwningPlayer())
 		OwnerController->OnPossessedPawnChanged.RemoveDynamic(this, &ThisClass::HandleGaugePawnChanged);
 	UnbindSpecialGauge();
 	Super::NativeDestruct();
+}
+
+// 카드 제목은 기록 원본에서 받고 별도 창이나 일시정지 없이 안내한다.
+void ULMUserHUDWidget::ShowLorePickupNotice(const FText& LoreTitle)
+{
+	if (!LorePickupText) return;
+	LorePickupText->SetText(FText::Format(NSLOCTEXT("LMLore", "CardCollected", "기록 획득 · {0}\nI 키로 기록 확인"), LoreTitle));
+	LorePickupText->SetVisibility(ESlateVisibility::HitTestInvisible);
+	// 같은 핸들을 갱신하므로 연속 획득해도 이전 타이머가 새 안내를 숨기지 않는다.
+	if (UWorld* NoticeWorld = GetWorld())
+		NoticeWorld->GetTimerManager().SetTimer(LorePickupTimer, this, &ThisClass::HideLorePickupNotice, 3.0f, false);
+}
+
+// 안내 글자만 닫아 기존 상호작용 목록과 HUD는 그대로 둔다.
+void ULMUserHUDWidget::HideLorePickupNotice()
+{
+	if (LorePickupText)
+		LorePickupText->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 // 한 HUD에 하나의 플레이어 상태 구독만 유지한다.

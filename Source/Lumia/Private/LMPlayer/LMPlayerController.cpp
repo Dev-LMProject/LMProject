@@ -534,6 +534,27 @@ bool ALMPlayerController::OpenLoreWidget(ULMInteractionComponent* LoreInteractio
 	return true;
 }
 
+// 카드 획득은 화면 생성과 분리하고 새 기록에만 HUD 안내를 표시한다.
+bool ALMPlayerController::CollectLoreCard(ULMLoreData* LoreData)
+{
+	// 재열람할 수 없는 카드나 종료 중인 플레이어는 원본 카드를 소비하지 않는다.
+	if (!IsLocalPlayerController() || bIsEndingPlay || IsActorBeingDestroyed() || !IsValid(LoreData) || !LoreData->WidgetClass)
+	{
+		return false;
+	}
+	ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
+	if (!Inventory) return false;
+
+	const bool bNewLore = Inventory->CollectLore(LoreData);
+	if (bNewLore && IsValid(UserHUD))
+	{
+		const FText LoreTitle = LoreData->Title.IsEmpty() ? NSLOCTEXT("LMLoreInventoryRow", "Untitled", "제목 없는 기록") : LoreData->Title;
+		UserHUD->ShowLorePickupNotice(LoreTitle);
+	}
+	// 다른 위치에 놓인 같은 카드도 중복 안내 없이 획득 처리를 마친다.
+	return true;
+}
+
 // 플레이 입력을 받는 동안 수집 목록을 연다.
 void ALMPlayerController::OpenLoreInventory()
 {

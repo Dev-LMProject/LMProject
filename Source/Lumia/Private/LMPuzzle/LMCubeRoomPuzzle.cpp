@@ -229,6 +229,15 @@ void ALMCubeRoomPuzzle::BeginPlay()
 {
     Super::BeginPlay();
 
+    // 레벨 BP의 호출 순서와 관계없이 전투 대기 중에는 직접 입력도 막는다.
+    if (bStartLocked)
+    {
+        Phase = ELMPhase::Locked;
+        Interaction->SetIsBusy(true);
+        if (!ensureMsgf(FMath::IsFinite(RestDrop) && RestDrop >= 0.f && FMath::IsFinite(RiseTime) && RiseTime > 0.f, TEXT("Cube: RestDrop must be finite and non-negative, and RiseTime must be finite and positive.")))
+            return;
+    }
+
     // 정답이 확정될 때까지 두 다리의 메시를 숨긴다.
     EntryBridge->SetHiddenInGame(true);
     ExitBridge->SetHiddenInGame(true);
@@ -312,6 +321,13 @@ void ALMCubeRoomPuzzle::BeginPlay()
     DetectBox->AddWorldOffset(FloorShift);
     StandHome = Stand->GetRelativeLocation();
     MiniHome = MiniCube->GetRelativeLocation();
+    // 조작·취소가 사용하는 MiniHome은 공중 위치로 보존하고 모형만 내려놓는다.
+    if (bStartLocked)
+    {
+        RiseFrom = MiniHome - FVector::UpVector * RestDrop;
+        MiniCube->SetRelativeLocation(RiseFrom);
+        ViewRoot->SetWorldLocation(MiniCube->GetComponentLocation());
+    }
     SafeLift = FMath::Max(0.f, static_cast<float>(RoomPivot->GetComponentLocation().Z - 100.0 - Stand->Bounds.GetBox().Max.Z));
     bRoomSafe = HasSafeCenter();
     SetupCubeView();
@@ -326,6 +342,20 @@ void ALMCubeRoomPuzzle::BeginPlay()
     }
 
     Interaction->SetDetectionCollision(DetectBox);
+}
+
+// 전투 완료 알림이 반복돼도 잠긴 큐브의 상승은 한 번만 시작한다.
+void ALMCubeRoomPuzzle::StartCubeRise()
+{
+    if (Phase != ELMPhase::Locked || !CanStayOpen()) return;
+
+    // 퍼즐 조작용 승강과 분리해 플레이어나 발판을 붙잡지 않는다.
+    RiseFrom = MiniCube->GetRelativeLocation();
+    Elapsed = 0.f;
+    Phase = ELMPhase::Rising;
+    Interaction->SetIsBusy(true);
+    SetActorTickEnabled(true);
+    OnCubeRiseStarted();
 }
 
 // 바닥의 조작대 안에서 요청을 받고 안전한 상승 준비 후 화면을 연다.
@@ -389,7 +419,7 @@ bool ALMCubeRoomPuzzle::Interact_Implementation(AActor* Interactor)
     return Phase != ELMPhase::Idle && Phase != ELMPhase::Closing;
 }
 
-// 사용 중인 퍼즐과 이미 해결된 퍼즐은 상호작용 목록에서 잠근다.
+// 전투 대기·상승·조작 중이거나 이미 해결된 퍼즐은 상호작용 목록에서 잠근다.
 bool ALMCubeRoomPuzzle::IsInteractionBusy_Implementation() const
 {
     return !CanStayOpen() || Phase != ELMPhase::Idle;
@@ -506,6 +536,30 @@ void ALMCubeRoomPuzzle::FinishMove(bool bFromTurn)
 void ALMCubeRoomPuzzle::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+
+    // 활성화 연출은 아직 조작 중인 플레이어가 없으므로 기존 승강 검사보다 먼저 처리한다.
+    if (Phase == ELMPhase::Rising)
+    {
+        if (!CanStayOpen())
+        {
+            ClosePuzzle();
+            return;
+        }
+
+        Elapsed += DeltaSeconds;
+        MiniCube->SetRelativeLocation(FMath::Lerp(RiseFrom, MiniHome, BlendAt(Elapsed, 0.f, RiseTime)));
+        ViewRoot->SetWorldLocation(MiniCube->GetComponentLocation());
+        if (Elapsed >= RiseTime)
+        {
+            // 정확한 끝점과 대기 상태를 확정한 뒤에만 E 상호작용을 푼다.
+            MiniCube->SetRelativeLocation(MiniHome);
+            Phase = ELMPhase::Idle;
+            Elapsed = 0.f;
+            SetActorTickEnabled(false);
+            Interaction->SetIsBusy(false);
+        }
+        return;
+    }
 
     if (!CanStayOpen() || !Driver.IsValid() || !HeldBody.IsValid() || !HeldBody->IsAliveForCombat())
     {
@@ -629,6 +683,20 @@ void ALMCubeRoomPuzzle::RequestLeave()
 // 취소·성공·삭제 모두 같은 경로로 카메라와 입력을 돌려준다.
 void ALMCubeRoomPuzzle::ClosePuzzle()
 {
+    // 조작 전 연출이 중단돼도 퍼즐 취소 처리로 잠금이 풀리지 않게 한다.
+    if (Phase == ELMPhase::Locked || Phase == ELMPhase::Rising)
+    {
+        SetActorTickEnabled(false);
+        if (Phase == ELMPhase::Rising)
+        {
+            MiniCube->SetRelativeLocation(RiseFrom);
+            ViewRoot->SetWorldLocation(MiniCube->GetComponentLocation());
+        }
+        Phase = ELMPhase::Locked;
+        Interaction->SetIsBusy(true);
+        return;
+    }
+
     if (Phase == ELMPhase::Idle || Phase == ELMPhase::Closing || Phase == ELMPhase::Solved)
     {
         return;
