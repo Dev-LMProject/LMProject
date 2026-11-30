@@ -23,7 +23,6 @@ class ULMHackingComponent;
 class ULMHackingWidget;
 class ULMInteractionComponent;
 class ULMLoreData;
-class ULMLoreWidget;
 class ULMAbilitySystemComponent;
 class UGameplayAbility;
 class ULMCubePanel;
@@ -101,8 +100,8 @@ public:
 	// 상호작용 대상의 로어 창을 열고 게임 입력과 월드를 일시정지한다.
 	bool OpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData);
 
-	// 현재 로어 창에서 보낸 닫기 요청만 처리한다.
-	void CloseLoreWidget(ULMLoreWidget* SourceWidget);
+	// 현재 필드 상세 창이나 인벤토리에서 보낸 닫기 요청만 처리한다.
+	void CloseLoreWidget(UUserWidget* SourceWidget);
 
 	// 종료된 상호작용 대상이 소유한 로어 창만 닫는다.
 	void CloseLoreFor(ULMInteractionComponent* LoreInteraction);
@@ -236,13 +235,14 @@ private:
 	// 화면을 요청한 해킹 컴포넌트를 식별하되 대상 액터의 수명은 유지하지 않는다.
 	TWeakObjectPtr<ULMHackingComponent> ActiveHackingSession;
 
-	// 현재 표시 중인 로어 창과 그 창을 요청한 상호작용 대상이다.
+	// 로어 입력을 소유한 화면이다. 필드에서 열었을 때만 상호작용 대상도 기록한다.
 	UPROPERTY(Transient)
-	TObjectPtr<ULMLoreWidget> ActiveLoreWidget = nullptr;
+	TObjectPtr<UUserWidget> ActiveLoreWidget = nullptr;
 	TWeakObjectPtr<ULMInteractionComponent> ActiveLoreInteraction;
 
 	// 창 생성과 정리 중 재진입 및 중복 상태 복원을 막는다.
 	bool bIsChangingLoreWidget = false;
+	bool bLoreCloseRequested = false;
 	bool bHasLoreInputState = false;
 	bool bPausedByLore = false;
 	bool bMouseCursorBeforeLore = false;
@@ -302,7 +302,13 @@ private:
 	// 저장한 커서 상태와 게임 입력을 복원하고, 필요한 경우 일시정지를 해제한다.
 	void RestoreHackingInput();
 
-	// 로어 창을 등록하고 같은 요청이 유효한 동안에만 입력 전환을 진행한다.
+	// 수집한 로어 목록을 기본 키로 연다.
+	void OpenLoreInventory();
+
+	// 필드에서는 대상의 로어를 열고 인자 없이 호출하면 수집 목록을 연다.
+	bool OpenLoreScreen(ULMInteractionComponent* LoreInteraction = nullptr, ULMLoreData* LoreData = nullptr);
+
+	// 요청이 유효한 동안에만 화면을 등록하고 로어 입력으로 전환한다.
 	bool TryOpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData);
 
 	// 현재 로어 창을 닫는다. 열기 도중이면 요청만 취소한다.

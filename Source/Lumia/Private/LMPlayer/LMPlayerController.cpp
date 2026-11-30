@@ -16,6 +16,7 @@
 #include "LMComponent/LMInteractionComponent.h"
 #include "LMUI/LMHackingWidget.h"
 #include "LMUI/LMLoreData.h"
+#include "LMUI/LMLoreInventoryWidget.h"
 #include "LMUI/LMLoreWidget.h"
 #include "LMUI/LMInteractionHUDWidget.h"
 #include "LMUI/LMUserHUDWidget.h"
@@ -101,6 +102,7 @@ void ALMPlayerController::SetupInputComponent()
 	// 휠은 캐릭터의 공통 축 입력에서 처리하여 대상 전환과 줌이 중복 실행되지 않게 한다.
 	InputComponent->BindKey(EKeys::Up, IE_Pressed, this, &ThisClass::SelectPreviousInteractionTarget).bConsumeInput = true;
 	InputComponent->BindKey(EKeys::Down, IE_Pressed, this, &ThisClass::SelectNextInteractionTarget).bConsumeInput = true;
+	InputComponent->BindKey(EKeys::I, IE_Pressed, this, &ThisClass::OpenLoreInventory).bConsumeInput = true;
 	
 	ULocalPlayer* LocalPlayer = GetLocalPlayer();
 	if (!LocalPlayer)
@@ -473,8 +475,32 @@ void ALMPlayerController::RestoreHackingInput()
 	}
 }
 
-// 로어 창을 표시하고 소유한 일시정지와 UI 입력으로 전환한다.
+// 필드 상세 창이 정상적으로 열린 뒤 수집 목록에 원본을 남긴다.
 bool ALMPlayerController::OpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
+{
+	if (!IsValid(LoreInteraction) || LoreInteraction->IsBeingDestroyed() || !IsValid(LoreData) || !LoreData->WidgetClass)
+		return false;
+
+	ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
+	if (!Inventory || !OpenLoreScreen(LoreInteraction, LoreData))
+		return false;
+
+	// 카드의 열림 이벤트가 액터를 제거하더라도 열람에 성공한 원본은 남긴다.
+	Inventory->CollectLore(LoreData);
+	return true;
+}
+
+// 플레이 입력을 받는 동안 수집 목록을 연다.
+void ALMPlayerController::OpenLoreInventory()
+{
+	const ALMPlayerCameraManager* Camera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (bCinematicMode || (Camera && Camera->IsSequenceCameraActive()))
+		return;
+	OpenLoreScreen();
+}
+
+// 로어 화면이 일시정지와 입력을 단독으로 소유하도록 열기와 실패 정리를 묶는다.
+bool ALMPlayerController::OpenLoreScreen(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
 {
 	// 시작·종료 중인 QTE도 입력 소유권을 넘기지 않는다.
 	if (QTEComponent->HasActiveQTE() || bHasQTEInputState)
@@ -485,22 +511,11 @@ bool ALMPlayerController::OpenLoreWidget(ULMInteractionComponent* LoreInteractio
 	{
 		return false;
 	}
-	if (!IsValid(LoreInteraction) || LoreInteraction->IsBeingDestroyed() || !IsValid(LoreData) || !LoreData->WidgetClass)
-	{
-		return false;
-	}
-
-	ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
-	if (!Inventory) return false;
 
 	// 위젯 생성이나 일시정지 콜백에서 재진입한 요청을 구분한다.
 	TGuardValue<bool> ChangingGuard(bIsChangingLoreWidget, true);
-	if (TryOpenLoreWidget(LoreInteraction, LoreData))
-	{
-		// 카드의 열림 이벤트가 액터를 제거하더라도 열람에 성공한 원본은 남긴다.
-		Inventory->CollectLore(LoreData);
-		return true;
-	}
+	bLoreCloseRequested = false;
+	if (TryOpenLoreWidget(LoreInteraction, LoreData)) return true;
 
 	// 열기 도중 취소되거나 실패하면 변경한 상태를 한 번만 복원한다.
 	ClearLoreWidget();
@@ -512,33 +527,36 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 {
 	const TWeakObjectPtr<ULMInteractionComponent> RequestedInteraction(LoreInteraction);
 	const TWeakObjectPtr<ULMLoreData> RequestedData(LoreData);
+	const bool bFromCard = LoreData != nullptr;
 
 	// 생성 콜백에서도 카드가 제거되면 현재 요청을 취소할 수 있게 대상을 먼저 기록한다.
 	ActiveLoreInteraction = RequestedInteraction;
-	TStrongObjectPtr<ULMLoreWidget> NewWidget(CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass));
+	UClass* ScreenClass = bFromCard ? LoreData->WidgetClass.Get() : ULMLoreInventoryWidget::StaticClass();
+	TStrongObjectPtr<UUserWidget> NewWidget(CreateWidget<UUserWidget>(this, ScreenClass));
 
 	// 생성 콜백에서 취소된 위젯도 같은 정리 경로에서 제거할 수 있게 보관한다.
 	ActiveLoreWidget = NewWidget.Get();
 
-	if (!IsValid(NewWidget.Get()) || !RequestedInteraction.IsValid() || !RequestedData.IsValid() || bIsEndingPlay || ActiveLoreInteraction != RequestedInteraction)
+	// 목록은 월드 액터 없이 열고, 필드에서는 카드의 종료와 데이터 소멸도 취소로 처리한다.
+	const auto IsRequestValid = [&]()
 	{
-		return false;
-	}
-
-	// 화면을 등록한 뒤에는 같은 요청과 위젯이 여전히 유효한지만 확인한다.
-	const auto IsSameLoreRequest = [this, &RequestedInteraction, &RequestedData, &NewWidget]()
-	{
-		return !bIsEndingPlay && !IsActorBeingDestroyed()
-			&& RequestedInteraction.IsValid() && RequestedData.IsValid() && ActiveLoreInteraction == RequestedInteraction
-			&& IsValid(NewWidget.Get()) && ActiveLoreWidget == NewWidget.Get()
-			&& NewWidget->GetOwningPlayer() == this && NewWidget->IsInViewport();
+		return !bLoreCloseRequested && !bIsEndingPlay && !IsActorBeingDestroyed()
+			&& IsValid(NewWidget.Get()) && ActiveLoreWidget == NewWidget.Get() && NewWidget->GetOwningPlayer() == this
+			&& (!bFromCard || (RequestedInteraction.IsValid() && RequestedData.IsValid() && ActiveLoreInteraction == RequestedInteraction));
 	};
+	if (!IsRequestValid()) return false;
+
+	if (bFromCard)
+	{
+		ULMLoreWidget* Detail = CastChecked<ULMLoreWidget>(NewWidget.Get());
+		if (!Detail->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())))
+			return false;
+	}
 
 	// 준비를 마친 위젯만 화면에 등록하고, 등록 중 취소되면 일시정지하지 않는다.
-	if (!NewWidget->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())) || !NewWidget->AddToPlayerScreen(10) || !IsSameLoreRequest())
-	{
+	const auto IsSameLoreRequest = [&]() { return IsRequestValid() && NewWidget->IsInViewport(); };
+	if (!NewWidget->AddToPlayerScreen(10) || !IsSameLoreRequest())
 		return false;
-	}
 
 	// 실패하거나 도중에 닫혀도 이 창이 바꾼 상태만 복원한다.
 	bMouseCursorBeforeLore = bShowMouseCursor;
@@ -563,7 +581,7 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 }
 
 // 현재 창에서 발생한 닫기 요청만 받아 세션을 정리한다.
-void ALMPlayerController::CloseLoreWidget(ULMLoreWidget* SourceWidget)
+void ALMPlayerController::CloseLoreWidget(UUserWidget* SourceWidget)
 {
 	if (!IsValid(SourceWidget) || ActiveLoreWidget != SourceWidget)
 	{
@@ -589,8 +607,8 @@ void ALMPlayerController::ReleaseLoreWidget()
 {
 	if (bIsChangingLoreWidget)
 	{
-		// 생성 중에는 같은 요청이 아니라는 표시만 남기고 열기 실패 경로에 정리를 맡긴다.
-		ActiveLoreInteraction.Reset();
+		// 액터가 없는 목록도 열기 도중 닫힐 수 있어 화면 제거는 실패 경로에 맡긴다.
+		bLoreCloseRequested = true;
 		return;
 	}
 
@@ -601,14 +619,15 @@ void ALMPlayerController::ReleaseLoreWidget()
 // 화면과 대상 참조를 해제하고 이 창이 바꾼 입력과 일시정지를 복원한다.
 void ALMPlayerController::ClearLoreWidget()
 {
-	TStrongObjectPtr<ULMLoreWidget> ClosingWidget(ActiveLoreWidget.Get());
+	TStrongObjectPtr<UUserWidget> ClosingWidget(ActiveLoreWidget.Get());
 
 	// 위젯 제거 콜백이 다시 닫기를 요청해도 같은 창을 두 번 정리하지 않는다.
 	ActiveLoreWidget = nullptr;
 	ActiveLoreInteraction.Reset();
 	if (IsValid(ClosingWidget.Get()))
 	{
-		ClosingWidget->ClearLore();
+		if (ULMLoreWidget* Detail = Cast<ULMLoreWidget>(ClosingWidget.Get()))
+			Detail->ClearLore();
 		ClosingWidget->RemoveFromParent();
 	}
 	RestoreLoreInput();
