@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
 #include "GameFramework/Character.h"
+#include "GameplayCueInterface.h"
 #include "UObject/SoftObjectPtr.h"
 #include "LMBaseCharacter.generated.h"
 
@@ -47,7 +48,7 @@ enum class ELMCombatTeam : uint8
 
 /** ASC의 소유 위치와 캐릭터 종류에 관계없이 GAS 연결, 행동 제한, 공통 피해 접수를 관리한다. */
 UCLASS(Abstract)
-class LUMIA_API ALMBaseCharacter : public ACharacter, public IAbilitySystemInterface
+class LUMIA_API ALMBaseCharacter : public ACharacter, public IAbilitySystemInterface, public IGameplayCueInterface
 {
 	GENERATED_BODY()
 
@@ -61,6 +62,9 @@ public:
 	// 타격창의 실제 공격 데이터를 키로 사용하고 이펙트와 소리는 각각 비울 수 있다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat|Effects")
 	TMap<TObjectPtr<ULMAttackData>, FLMBossCombatFeedback> AttackFeedback;
+
+	// 실제 타격창의 소켓과 공격 데이터를 담아 선택한 연출의 단발 GameplayCue를 보낸다.
+	void ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData* HitData, USkeletalMeshComponent* StrikeMesh);
 	
 	/**
 	 * 공격자 정보를 보존해 이 피격자의 ASC에 피해를 적용하고 HP 계산은 AttributeSet에 맡긴다.
@@ -127,6 +131,8 @@ protected:
 	// 몸체별로 지정된 공격과 추가 연출의 소프트 경로를 한 요청으로 모은다.
 	virtual void CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const;
 
+	// 현재 Avatar가 받은 공격 Cue를 소켓 이펙트나 공격음으로 재생한다.
+	virtual void GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters) override;
 	// 종류별 BP에서 설정하며 ASC 재연결 때 다시 채우지 않는다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat", meta = (ClampMin = "1", ClampMax = "100000"))
 	int32 StartHealth = 100;

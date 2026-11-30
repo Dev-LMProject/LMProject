@@ -41,6 +41,7 @@
 #include "Engine/StreamableManager.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMCombat/LMCombatEffectData.h"
+#include "LMCombat/LMAttackData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraComponent.h"
@@ -242,33 +243,42 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 	}
 }
 
-// 타격창이 열리는 순간 공격 소켓에 연출을 붙여 빗나간 동작에서도 같은 시점에 재생한다.
-void ALMPlayerController::PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket, const FLMBossCombatFeedback* BossFeedback, bool bPlayCommonEffect)
+// 공격 이펙트는 선행 Cue에서, 공격음은 실제 타격 시작 Cue에서만 재생한다.
+void ALMPlayerController::PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters)
 {
-	if (bIsEndingPlay || !IsValid(StrikeMesh) || !StrikeMesh->DoesSocketExist(StrikeSocket) || !IsLocalPlayerController())
-		return;
-	ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (bIsEndingPlay || !IsLocalPlayerController()) return;
+	const ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
 	if (IsPaused() || bCinematicMode || (ViewManager && ViewManager->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE())
 		return;
-	if (BossFeedback)
+
+	// 몸체와 무기 중 타격창이 실제로 검사하는 메시의 첫 소켓에 붙인다.
+	USkeletalMeshComponent* StrikeMesh = Cast<USkeletalMeshComponent>(Parameters.TargetAttachComponent.Get());
+	const FName StrikeSocket = HitData.GetStrikeSocket();
+	if (!IsValid(StrikeMesh) || !StrikeMesh->DoesSocketExist(StrikeSocket)) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_AttackSound)
 	{
-		if (USoundBase* StrikeSound = BossFeedback->Sound.Get())
-			UGameplayStatics::SpawnSoundAttached(StrikeSound, StrikeMesh, StrikeSocket, FVector::ZeroVector, EAttachLocation::SnapToTarget, true);
-		if (UNiagaraSystem* BossStrikeSystem = BossFeedback->Effect.Get())
-		{
-			UNiagaraFunctionLibrary::SpawnSystemAttached(BossStrikeSystem, StrikeMesh, StrikeSocket, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true, true, ENCPoolMethod::AutoRelease);
-			return;
-		}
-	}
-	if (!bPlayCommonEffect || !CombatEffects) return;
-	UNiagaraSystem* StrikeSystem = CombatEffects->MonsterStrike.Get();
-	const float StrikeScale = CombatEffects->MonsterStrikeScale;
-	if (!StrikeSystem || !FMath::IsFinite(StrikeScale) || StrikeScale <= 0.0f)
+		USoundBase* Sound = Feedback ? Feedback->Sound.Get() : nullptr;
+		if (Sound)
+			UGameplayStatics::SpawnSoundAttached(Sound, StrikeMesh, StrikeSocket, FVector::ZeroVector, EAttachLocation::SnapToTarget, true);
 		return;
+	}
+
+	UNiagaraSystem* StrikeSystem = Feedback ? Feedback->Effect.Get() : nullptr;
+	const bool bUseCommonEffect = !StrikeSystem;
+	float StrikeScale = 1.0f;
+	if (bUseCommonEffect)
+	{
+		if (!HitData.bPlayStrikeEffect || !CombatEffects) return;
+		StrikeSystem = CombatEffects->MonsterStrike.Get();
+		StrikeScale = CombatEffects->MonsterStrikeScale;
+	}
+	if (!StrikeSystem || !FMath::IsFinite(StrikeScale) || StrikeScale <= 0.0f) return;
+
 	UNiagaraComponent* StrikeEffect = UNiagaraFunctionLibrary::SpawnSystemAttached(StrikeSystem, StrikeMesh, StrikeSocket, FVector::ZeroVector, FRotator::ZeroRotator, FVector(StrikeScale), EAttachLocation::SnapToTarget, true, ENCPoolMethod::AutoRelease, false, true);
 	if (StrikeEffect)
 	{
-		StrikeEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->StrikeColor);
+		if (bUseCommonEffect)
+			StrikeEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->StrikeColor);
 		StrikeEffect->Activate(true);
 	}
 }

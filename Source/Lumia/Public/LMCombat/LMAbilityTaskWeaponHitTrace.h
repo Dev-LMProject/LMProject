@@ -13,6 +13,7 @@ class ULMAnimNotifyStateAttackHitWindow;
 class USkeletalMeshComponent;
 struct FAnimMontageInstance;
 struct FGameplayEventData;
+struct FFrameRate;
 
 // 소켓 한 쌍의 두 완료 포즈를 보관한다.
 struct FLMWeaponHitPairState
@@ -33,6 +34,13 @@ struct FLMWeaponHitWindowState
 
     float StartTime = 0.0f;
     float EndTime = 0.0f;
+    float EffectTime = 0.0f;
+
+    // 몽타주의 프레임 레이트로 이펙트 재생 위치를 계산하고 현재 섹션 안으로 제한한다.
+    void SetEffectTime(float SectionStart, FFrameRate FrameRate, int32 LeadFrames);
+
+    // 선행 구간이나 실제 Begin 중 먼저 도달한 곳에서 이번 타의 연출을 한 번 소비한다.
+    bool TakeEffect(float Position, bool bAtWindowBegin);
 
     TArray<FLMWeaponHitPairState> SocketPairs;
 
@@ -41,6 +49,7 @@ struct FLMWeaponHitWindowState
 
     bool bOpen = false;
     bool bPendingLastPose = false;
+    bool bEffectPlayed = false;
 };
 
 // 공격 몽타주의 각 타격 구간에서 소켓 쌍별 이동 경로를 검사한다.
@@ -72,6 +81,9 @@ private:
 
     /** 완료된 포즈 사이에서 각 타격 구간에 해당하는 검 경로만 검사한다. */
     void HandlePoseFinalized();
+
+    // 타격별 Cue를 실행하고 콜백 도중 취소되거나 다른 섹션으로 바뀌었는지 확인한다.
+    bool UpdateWindowEffect(FLMWeaponHitWindowState& Window, float Position, bool bAtWindowBegin);
 
     // 소켓 쌍의 경로를 검사한다. 타격창 처리를 중단해야 할 때만 false를 반환한다.
     bool TraceWeaponMovement(FLMWeaponHitWindowState& Window, const FVector& PreviousStart, const FVector& PreviousEnd, const FVector& CurrentStart, const FVector& CurrentEnd);
@@ -106,6 +118,7 @@ private:
     double PreviousWorldTime = 0.0;
 
     bool bHasPreviousPose = false;
+    bool bPlayAttackFeedback = true;
     bool bProcessingPose = false;
     bool bStopped = false;
 };

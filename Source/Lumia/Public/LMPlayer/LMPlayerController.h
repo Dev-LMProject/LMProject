@@ -10,9 +10,10 @@
 
 class ULMQTEComponent;
 class ULMCombatEffectData;
-class USkeletalMeshComponent;
+class ULMAttackData;
 struct FStreamableHandle;
 struct FLMBossCombatFeedback;
+struct FGameplayCueParameters;
 struct FLMDamageResult;
 class UUserWidget;
 class ULMInputConfig;
@@ -50,8 +51,8 @@ public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
 
-	// 타격창의 시작 소켓에서 보스 BP 연출 또는 지정된 공용 공격 효과를 재생한다.
-	void PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket, const FLMBossCombatFeedback* BossFeedback = nullptr, bool bPlayCommonEffect = true);
+	// Cue가 지정한 시점에 공격 소켓에서 이펙트나 소리 한 가지만 재생한다.
+	void PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters);
 	// 플레이어 카메라 매니저 클래스를 지정한다.
 	ALMPlayerController();
 

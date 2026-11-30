@@ -39,9 +39,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Damage")
 	bool bAllowCritical = true;
 
-	// 미들 주먹만 기존 타격창 시작 시 공용 공격 효과를 재생한다.
+	// 전용 Niagara가 없을 때 공용 공격 이펙트를 쓴다. 둘 다 비우면 이펙트를 생략한다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Effects")
 	bool bPlayStrikeEffect = false;
+
+	// 타격창이 검사한 첫 소켓 쌍의 시작점에 이펙트와 소리를 붙인다.
+	FName GetStrikeSocket() const { return TraceSocketPairs.IsEmpty() ? TraceStartSocket : TraceSocketPairs[0].StartSocket; }
 
 	// 실제 유효 피해가 발생한 타격의 검 게이지 보상이며 피해량과 독립적이다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Special", meta = (ClampMin = "0.0"))
