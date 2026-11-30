@@ -74,7 +74,7 @@ void ALMBossMonsterCharacter::BeginPlay()
 // 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.
 bool ALMBossMonsterCharacter::TrySetApproachSpeed(bool bChase)
 {
-	if (!HasAuthority() || !bCombatReady || bInPhaseBreak || ActiveAttack.IsValid() || !IsAliveForCombat()) return false;
+	if (!HasAuthority() || !bCombatReady || bInPhaseBreak || IsPatternTestMode() || ActiveAttack.IsValid() || !IsAliveForCombat()) return false;
 	if (IsMovementBlockedByAbilities() || IsMovementControlledByAbilities()) return false;
 
 	GetCharacterMovement()->MaxWalkSpeed = bChase ? ChaseSpeed : WalkSpeed;
@@ -192,13 +192,19 @@ void ALMBossMonsterCharacter::EndParryGroggy()
 // 실제 공격 거리와 시야를 확인하고 시길룸의 공격 세트에서 요청한 능력을 시작한다.
 int64 ALMBossMonsterCharacter::TryStartMelee(ALMPlayerCharacter* _TargetPlayer, TSubclassOf<ULMAttackAbility> _AttackClass)
 {
+	return IsPatternTestMode() ? 0 : StartMelee(_TargetPlayer, _AttackClass, false);
+}
+
+// 수동 시전은 거리 선택만 건너뛰고 실제 능력의 발동 조건과 실행 번호를 공유한다.
+int64 ALMBossMonsterCharacter::StartMelee(ALMPlayerCharacter* _TargetPlayer, TSubclassOf<ULMAttackAbility> _AttackClass, bool bManual)
+{
 	if (bInPhaseBreak || !bCombatReady || ActiveAttack.IsValid() || !_AttackClass || !IsValid(_TargetPlayer))
 		return 0;
 	if (!_TargetPlayer->CanBeAttackTargetFor(this) || IsMovementBlockedByAbilities() || IsMovementControlledByAbilities())
 		return 0;
 
 	// 기존 직접 근접 호출만 사거리를 검사한다. 패턴 선택이 끝난 공격은 해당 거리 규칙을 따른다.
-	if (!SelectedAttack || _AttackClass != SelectedAttack || _TargetPlayer != EncounterPlayer.Get())
+	if (!bManual && (!SelectedAttack || _AttackClass != SelectedAttack || _TargetPlayer != EncounterPlayer.Get()))
 	{
 		const FVector BossCenter = GetActorLocation();
 		const FVector TargetCenter = _TargetPlayer->GetActorLocation();
@@ -208,12 +214,25 @@ int64 ALMBossMonsterCharacter::TryStartMelee(ALMPlayerCharacter* _TargetPlayer, 
 			return 0;
 	}
 
-	const AAIController* BossController = Cast<AAIController>(GetController());
+	AAIController* BossController = Cast<AAIController>(GetController());
 	if (!IsValid(BossController) || !BossController->LineOfSightTo(_TargetPlayer))
 		return 0;
 
 	const FGameplayAbilitySpecHandle StartedHandle = FindReadyAttack(_AttackClass);
 	if (!StartedHandle.IsValid()) return 0;
+
+	// 시전 직전에 한 번만 플레이어를 바라본다. 이후 움직임은 패턴의 워핑이 맡는다.
+	if (bManual)
+	{
+		SelectedAttack = _AttackClass;
+		const FVector ToPlayer = (_TargetPlayer->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+		if (!ToPlayer.IsNearlyZero())
+		{
+			const FRotator Aim = ToPlayer.Rotation();
+			SetActorRotation(Aim);
+			BossController->SetControlRotation(Aim);
+		}
+	}
 
 	const int64 StartedRun = ++MeleeRun;
 	ActiveAttack = StartedHandle;

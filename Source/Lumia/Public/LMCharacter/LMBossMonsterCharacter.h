@@ -66,6 +66,30 @@ public:
 	// 이동 가능한 보스에 StateTree가 선택한 보행 또는 추격 속도를 적용한다.
 	bool TrySetApproachSpeed(bool bChase);
 
+	// 전투 박스의 대상을 기억하고 BP가 사용할 조준 대상과 자동 추적 여부를 돌려준다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Boss")
+	ALMPlayerCharacter* ResolveCombatTarget(ALMPlayerCharacter* Player, bool& bTrackPlayer);
+
+	// 빙의나 모드 전환 후 마지막으로 전투 박스가 전달한 대상을 다시 적용한다.
+	UFUNCTION(BlueprintPure, Category = "LM|Boss")
+	ALMPlayerCharacter* GetEncounterTarget() const;
+
+	// 현재 보스의 공격 세트가 실제로 부여한 패턴을 반환한다.
+	UFUNCTION(BlueprintPure, Category = "LM|Boss|PIE", meta = (DevelopmentOnly))
+	TArray<TSubclassOf<ULMAttackAbility>> GetAssignedAttackPatterns() const;
+
+	// 테스트 플레이어가 새 몸체로 교체되어도 직접 끌 때까지 자동 전투를 멈춘다.
+	UFUNCTION(BlueprintPure, Category = "LM|Boss|PIE", meta = (DevelopmentOnly))
+	bool IsPatternTestMode() const { return !PatternTestPlayer.IsExplicitlyNull(); }
+
+	// PIE에서 테스트할 플레이어를 지정하며 빈 대상을 전달하면 자동 전투로 복귀한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Boss|PIE", meta = (DevelopmentOnly))
+	void SetPatternTestPlayer(ALMPlayerCharacter* Player);
+
+	// PIE에서 선택한 능력을 테스트 플레이어에게 한 번 시전한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Boss|PIE", meta = (DevelopmentOnly))
+	bool PlayTestPattern(ALMPlayerCharacter* Player, TSubclassOf<ULMAttackAbility> AttackClass);
+
 	// 거리별 일반기 또는 예약된 궁극기를 선택해 StateTree 실행 태스크에 전달한다.
 	bool SelectAttackPattern(ALMPlayerCharacter* _TargetPlayer, const TArray<FLMBossAttackPattern>& NormalPatterns, TSubclassOf<ULMAttackAbility> UltimateClass);
 
@@ -139,6 +163,9 @@ private:
 	// 부여 여부, 활성 실행, GAS 발동 조건을 검사한다.
 	FGameplayAbilitySpecHandle FindReadyAttack(TSubclassOf<ULMAttackAbility> AttackClass) const;
 
+	// 자동·수동 요청 모두 같은 GAS 실행과 종료 처리를 사용한다.
+	int64 StartMelee(ALMPlayerCharacter* _TargetPlayer, TSubclassOf<ULMAttackAbility> _AttackClass, bool bManual);
+
 	// 최초 예약 시 이동 중인 StateTree에 재선택 이벤트를 보낸다.
 	void ReserveUltimate();
 
@@ -149,11 +176,12 @@ private:
 	double NearAttackDistance = 488.55;
 
 	TWeakObjectPtr<ALMPlayerCharacter> EncounterPlayer;
+	TWeakObjectPtr<ALMPlayerCharacter> PatternTestPlayer;
 	TSubclassOf<ULMAttackAbility> LastCastAttack;
 	TSubclassOf<ULMAttackAbility> PhaseUltimate;
 	TSet<int64> UncreditedNormals;
 	int64 DamageRun = 0;
-	int64 LastPhaseOneRun = 0;
+	int64 LastDiscardedRun = 0;
 	bool bPatternStarted = false;
 	bool bUsedHealthThreshold = false;
 
