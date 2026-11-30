@@ -1315,20 +1315,26 @@ ULMQTEComponent* ALMPlayerController::GetQTEComponent() const
 // 하드코딩한 Q 대신 현재 매핑의 실제 키 표시명을 얻는다.
 FText ALMPlayerController::GetQTEInputText(FGameplayTag InputTag) const
 {
+	const TArray<FKey> Keys = GetQTEInputKeys(InputTag);
+	if (Keys.IsEmpty()) return FText::GetEmpty();
+	if (Keys[0] == EKeys::LeftMouseButton) return FText::AsCultureInvariant(TEXT("LMB"));
+	return Keys[0].GetDisplayName(false);
+}
+
+// 같은 행동에 등록한 보조 키나 패드 버튼도 입력 안내와 같은 매핑에서 찾는다.
+TArray<FKey> ALMPlayerController::GetQTEInputKeys(FGameplayTag InputTag) const
+{
+	TArray<FKey> MappedKeys;
 	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
 	const UEnhancedInputLocalPlayerSubsystem* InputSystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
-	if (!InputSystem || !InputConfig) return FText::GetEmpty();
+	if (!InputSystem || !InputConfig) return MappedKeys;
 	for (const FLMAbilityInputBinding& Binding : InputConfig->AbilityInputs)
 	{
 		if (Binding.InputTag != InputTag || !Binding.InputAction) continue;
-		const TArray<FKey> Keys = InputSystem->QueryKeysMappedToAction(Binding.InputAction);
-		if (Keys.IsEmpty()) continue;
-		// 언어 설정에 관계없이 왼쪽 마우스 버튼은 LMB로 안내한다.
-		if (Keys[0] == EKeys::LeftMouseButton)
-			return FText::AsCultureInvariant(TEXT("LMB"));
-		return Keys[0].GetDisplayName(false);
+		for (const FKey& MappedKey : InputSystem->QueryKeysMappedToAction(Binding.InputAction))
+			MappedKeys.AddUnique(MappedKey);
 	}
-	return FText::GetEmpty();
+	return MappedKeys;
 }
 
 // QTE는 시퀀스 안에서도 동작하지만 다른 조작 화면과는 함께 열지 않는다.

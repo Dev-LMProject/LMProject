@@ -7,6 +7,7 @@
 #include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "LevelSequence.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
@@ -41,6 +42,9 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	PhasePressWidget = PressWidget.Class;
 	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
 	ParryRhythmWidget = RhythmWidget.Class;
+	// 세 번째 패링에서 실제 플레이어와 보스를 일곱 타의 시퀀스에 바인딩한다.
+	static ConstructorHelpers::FObjectFinder<ULevelSequence> ParrySequenceAsset(TEXT("/Game/_Sequence/LS_LM_BossParryQTE.LS_LM_BossParryQTE"));
+	ParryRhythmSequence = ParrySequenceAsset.Object;
 	static ConstructorHelpers::FObjectFinder<ULMAttackData> RhythmAttackData(TEXT("/Game/LMCharacter/LMPlayer/Data/LMAttackData/DA_LM_PlayerParryRhythmHit.DA_LM_PlayerParryRhythmHit"));
 	ParryRhythmAttackData = RhythmAttackData.Object;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;

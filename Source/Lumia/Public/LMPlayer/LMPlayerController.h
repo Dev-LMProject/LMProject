@@ -4,6 +4,7 @@
 #include "Engine/AssetManagerTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
+#include "InputCoreTypes.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMPlayerController.generated.h"
 
@@ -63,6 +64,9 @@ public:
 	// 실제 입력 매핑에 연결된 키 이름을 안내에 사용한다.
 	UFUNCTION(BlueprintPure, Category = "LM|QTE")
 	FText GetQTEInputText(FGameplayTag InputTag) const;
+
+	// 현재 입력 설정에서 한 행동에 연결된 키를 표시 순서대로 반환한다.
+	TArray<FKey> GetQTEInputKeys(FGameplayTag InputTag) const;
 
 	// 다른 조작 화면과 충돌 없이 QTE를 시작할 수 있는지 확인한다.
 	bool CanStartQTE() const;

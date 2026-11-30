@@ -73,19 +73,7 @@ bool ULMQTEComponent::OpenQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config
     {
         return false;
     }
-    if (RhythmSettings)
-    {
-        TOptional<double> ClipDuration;
-        if (SequencePlayer)
-        {
-            if (!IsValid(SequencePlayer) || SequencePlayer->GetWorld() != GetWorld()) return false;
-            ClipDuration = SequencePlayer->GetDuration().AsSeconds();
-        }
-        if (!RhythmChart.Prepare(*RhythmSettings, ClipDuration)) return false;
-        RhythmSequencePlayer = SequencePlayer;
-        if (SequencePlayer)
-            InputStartTime = SequencePlayer->GetStartTime().AsSeconds();
-    }
+    if (RhythmSettings && !PrepareRhythm(*RhythmSettings, SequencePlayer, PlayerOwner)) return false;
 
     // 준비 단계도 예약하여 위젯 BP 콜백이 다른 화면이나 QTE를 열지 못하게 한다.
     bStarting = true;
@@ -366,6 +354,10 @@ void ULMQTEComponent::FinishQTE(ELMQTEResult Result)
 void ULMQTEComponent::ClearRequest()
 {
     SetComponentTickEnabled(false);
+    // 입력 대기 중 취소되거나 화면이 닫혀도 이 요청이 늦춘 재생기만 복원한다.
+    if (bRhythmSlowed && RhythmSequencePlayer.IsValid())
+        RhythmSequencePlayer->SetPlayRate(RhythmBasePlayRate);
+    bRhythmSlowed = false;
     if (AActor* CurrentOwner = RequestOwner.Get())
         CurrentOwner->OnEndPlay.RemoveDynamic(this, &ThisClass::HandleRequestOwnerEndPlay);
 

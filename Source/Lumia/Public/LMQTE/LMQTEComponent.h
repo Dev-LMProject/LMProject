@@ -116,6 +116,9 @@ private:
     // 모든 입력 방식이 같은 예약·위젯·입력 잠금과 시작 실패 처리를 거친다.
     bool OpenQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config, int32& NewRequestId, const FLMRhythmQTESettings* RhythmSettings, ULevelSequencePlayer* SequencePlayer);
 
+    // 시퀀스에 입력 마커가 있으면 그 구간을 쓰고 일반 리듬은 기존 박자를 준비한다.
+    bool PrepareRhythm(const FLMRhythmQTESettings& Settings, ULevelSequencePlayer* SequencePlayer, const ALMPlayerController* PlayerOwner);
+
     // 해당 재생 범위나 입력 창의 시작부터 흐른 초를 구한다.
     double GetRhythmTime() const;
 
@@ -154,6 +157,8 @@ private:
     TMap<FKey, bool> HeldPhysicalKeys;
     FLMRhythmQTEChart RhythmChart;
     TWeakObjectPtr<ULevelSequencePlayer> RhythmSequencePlayer;
+    float RhythmBasePlayRate = 1.0f;
+    bool bRhythmSlowed = false;
     FDelegateHandle AppFocusHandle;
     int32 ActiveRequestId = INDEX_NONE;
     int32 NextRequestId = 1;
