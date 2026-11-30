@@ -13,6 +13,9 @@
 #include "TimerManager.h"
 #include "LMCamera/LMTargetQueryLibrary.h"
 #include "LMCharacter/LMPlayerCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMPlayer/LMPlayerController.h"
 
@@ -186,6 +189,28 @@ void ALMPlayerCameraManager::FinishSequence(bool bFinished, bool bNotify)
 		// Stop의 종료 알림이 정리 함수를 다시 호출하지 않도록 먼저 해제한다.
 		SequencePlayer->OnFinished.RemoveDynamic(this, &ThisClass::HandleSequenceFinished);
 		SequencePlayer->OnStop.RemoveDynamic(this, &ThisClass::HandleSequenceStopped);
+		// 처형으로 사망한 엘리트는 연출 전 자세로 되돌리지 않고 기존 시체 물리로 넘긴다.
+		if (IsValid(SequenceActor))
+		{
+			for (const FMovieSceneObjectBindingID& EliteBinding : SequenceActor->FindNamedBindings(TEXT("Elite")))
+			{
+				for (UObject* BoundObject : SequencePlayer->GetBoundObjects(EliteBinding))
+				{
+					ALMFieldMonsterCharacter* DeadMonster = Cast<ALMFieldMonsterCharacter>(BoundObject);
+					if (!IsValid(DeadMonster) || !DeadMonster->IsDead())
+						continue;
+					SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadMonster);
+					if (USceneComponent* DeadRoot = DeadMonster->GetRootComponent())
+						SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadRoot);
+					if (USkeletalMeshComponent* DeadMesh = DeadMonster->GetMesh())
+					{
+						if (UAnimInstance* DeadAnim = DeadMesh->GetAnimInstance())
+							SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadAnim);
+						SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadMesh);
+					}
+				}
+			}
+		}
 		if (SequencePlayer->IsPlaying() || SequencePlayer->IsPaused())
 		{
 			SequencePlayer->Stop();
