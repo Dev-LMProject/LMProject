@@ -20,6 +20,7 @@
 #include "GameplayAbilitySpec.h"
 #include "Kismet/GameplayStatics.h"
 #include "LMCombat/LMDodgeAbility.h"
+#include "LMComponent/LMScanComponent.h"
 #include "LMPlayer/LMPlayerController.h"
 #include "Misc/MemStack.h"
 #include "MotionWarpingComponent.h"
@@ -61,7 +62,7 @@ void ALMBaseCharacter::BeginPlay()
 	Super::BeginPlay();
 }
 
-// 유효한 공격 데이터에 지정된 소리와 이펙트를 모은다.
+// 유효한 공격 데이터의 슬롯과 이 몸체의 스캔 사운드를 모은다.
 void ALMBaseCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const
 {
 	for (const auto& Entry : AttackFeedback)
@@ -69,6 +70,9 @@ void ALMBaseCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) cons
 		if (IsValid(Entry.Key.Get()))
 			Entry.Value.AddAssetPaths(Paths);
 	}
+	const ULMScanComponent* Scan = FindComponentByClass<ULMScanComponent>();
+	if (Scan && !Scan->ScanSound.IsNull())
+		Paths.AddUnique(Scan->ScanSound.ToSoftObjectPath());
 }
 
 // 실제 타격 데이터를 Cue에 실어 같은 GA의 각 타가 자신의 소켓과 BP 설정을 쓰게 한다.
@@ -96,10 +100,17 @@ void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData
 	ASC->ExecuteGameplayCue(CueTag, Cue);
 }
 
-// 공격 Cue에 연결된 소켓 이펙트와 소리를 로컬 컨트롤러로 전달한다.
+// 공격은 공격자의 월드에 표시하고 스캔음은 소유 플레이어에게만 들려준다.
 void ALMBaseCharacter::GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
 {
 	if (EventType != EGameplayCueEvent::Executed) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Scan)
+	{
+		const ULMScanComponent* Scan = Cast<ULMScanComponent>(Parameters.SourceObject.Get());
+		if (IsValid(Scan) && Scan->GetOwner() == this && IsPlayerControlled() && IsLocallyControlled() && Scan->ScanSound.IsValid())
+			UGameplayStatics::PlaySound2D(this, Scan->ScanSound.Get());
+		return;
+	}
 	if (Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_Attack && Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_AttackSound)
 		return;
 

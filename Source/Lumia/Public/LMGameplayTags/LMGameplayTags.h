@@ -8,6 +8,8 @@ namespace LMGameplayTags
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Attack);
 	// 타격창 시작 시 재생하는 공격음이다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_AttackSound);
+	// 로컬 스캔이 시작됐을 때 한 번 재생하는 소리다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Scan);
 
 	// 이번 Spec의 임시 치명타 결과이며 최종 방어 정책에서 제외될 수 있다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage_Critical);

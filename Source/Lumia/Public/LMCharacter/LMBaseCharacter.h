@@ -131,7 +131,7 @@ protected:
 	// 몸체별로 지정된 공격과 추가 연출의 소프트 경로를 한 요청으로 모은다.
 	virtual void CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const;
 
-	// 현재 Avatar가 받은 공격 Cue를 소켓 이펙트나 공격음으로 재생한다.
+	// 현재 Avatar가 받은 단발 Cue를 소켓 이펙트·공격음 또는 로컬 스캔음으로 재생한다.
 	virtual void GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters) override;
 	// 종류별 BP에서 설정하며 ASC 재연결 때 다시 채우지 않는다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat", meta = (ClampMin = "1", ClampMax = "100000"))
