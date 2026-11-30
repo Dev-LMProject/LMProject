@@ -68,6 +68,10 @@ public:
     // 사용 중이거나 해결한 퍼즐의 중복 진입을 막는다.
     virtual bool IsInteractionBusy_Implementation() const override;
 
+    // 전투 완료 후 작은 큐브만 떠올리고 도착한 뒤 상호작용을 허용한다.
+    UFUNCTION(BlueprintCallable, Category="Cube|Unlock")
+    void StartCubeRise();
+
     // 입력 한 번을 받아 다음 90도 회전을 시작한다.
     void Turn(ELMCubeTurn Direction);
 
@@ -111,6 +115,10 @@ protected:
 
     // 화면과 방 연결을 정리한다.
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    // 작은 큐브의 활성화 상승이 시작되면 BP에서 작동음을 재생한다.
+    UFUNCTION(BlueprintImplementableEvent, Category="Cube|Flow")
+    void OnCubeRiseStarted();
 
     // 화면 진입과 입력 고정이 끝났음을 BP에 알린다.
     UFUNCTION(BlueprintImplementableEvent, Category="Cube|Flow")
@@ -235,6 +243,18 @@ protected:
     // 에디터의 완성 자세를 PIE 시작 때 섞는 순서다.
     UPROPERTY(EditInstanceOnly, Category="Cube|Setup")
     TArray<ELMCubeTurn> StartTurns;
+
+    // 전투 완료 신호를 기다리는 방에서만 켜며, 다른 방의 기존 진입은 유지한다.
+    UPROPERTY(EditInstanceOnly, Category="Cube|Unlock", meta=(DisplayName="전투 완료 전 잠금"))
+    bool bStartLocked = false;
+
+    // 에디터에 배치된 공중 위치에서 발판 위 대기 위치까지 내리는 거리다.
+    UPROPERTY(EditInstanceOnly, Category="Cube|Unlock", meta=(DisplayName="대기 위치 하강량", ClampMin="0.0", Units="cm", EditCondition="bStartLocked"))
+    float RestDrop = 45.f;
+
+    // 전투 완료 뒤 작은 큐브가 원래 공중 위치로 올라가는 시간이다.
+    UPROPERTY(EditInstanceOnly, Category="Cube|Unlock", meta=(DisplayName="활성화 상승 시간", ClampMin="0.01", Units="s", EditCondition="bStartLocked"))
+    float RiseTime = 1.2f;
     
     // 퍼즐을 열면 작은 큐브가 원래 위치에서 이 높이만큼 떠오른다. 단위는 cm다.
     UPROPERTY(EditDefaultsOnly, Category="Cube|Motion", meta=(ClampMin="0.0", Units="cm"))
@@ -272,6 +292,8 @@ private:
     // C++은 현재 단계에 따라 플레이어 입력을 받을지, 어떤 연출을 진행할지 결정한다.
     enum class ELMPhase : uint8
     {
+        Locked,  // 전투 완료 전에는 작은 큐브를 발판 위에 두고 입력을 막는다.
+        Rising,  // 작은 큐브만 공중으로 떠오르며 플레이어와 발판은 이동하지 않는다.
         Idle,    // 플레이어가 퍼즐 조작을 시작하기를 기다린다.
         Opening, // 퍼즐 화면을 여는 중이다. 이때는 다시 열기 요청을 받지 않는다.
         ClosingPath, // 입구 통로 수납이 끝나기 전에는 방을 돌리지 않는다.
@@ -302,7 +324,8 @@ private:
     float Elapsed = 0.f;        // 현재 연출 시간
 
     FTransform RoomHome;        // 연결 전 방 배치
-    FVector MiniHome;           // 상승 전 작은 큐브 위치
+    FVector MiniHome;           // 활성화가 끝난 작은 큐브의 공중 대기 위치
+    FVector RiseFrom;           // 전투 완료 연출을 시작한 작은 큐브의 상대 위치
     FVector StandHome;          // 바닥에 놓인 조작대의 상대 위치
     FVector BodyHome;           // 강제 종료 시 복귀할 원래 캡슐 중심
     FVector BodyOffset;         // 조작대 중심에서 캐릭터까지의 고정 거리
