@@ -229,8 +229,8 @@ void ULMQTEComponent::UpdateRhythm(double Elapsed, const FKey& PressedKey)
     }
 }
 
-// 같은 키의 반복을 걸러 내고 QTE에서 시작한 누름은 실제 해제까지 일반 조작에서 제외한다.
-bool ULMQTEComponent::SubmitRhythmKey(FKey Key, EInputEvent InputEvent)
+// 연타와 리듬이 같은 물리 키 상태를 사용해 길게 누른 키와 운영체제 반복 입력을 걸러 낸다.
+bool ULMQTEComponent::SubmitPhysicalKey(FKey Key, EInputEvent InputEvent)
 {
     if (!Key.IsValid() || !Key.IsDigital()) return false;
     if (InputEvent == IE_Released)
@@ -239,15 +239,16 @@ bool ULMQTEComponent::SubmitRhythmKey(FKey Key, EInputEvent InputEvent)
         return false;
     }
     if (InputEvent != IE_Pressed && InputEvent != IE_DoubleClick && InputEvent != IE_Repeat) return false;
-    const bool bOwnsPress = RhythmChart.TotalNotes > 0 && HasActiveQTE() && RhythmChart.UsesKey(Key);
+    const bool bMashKey = GetMashKey(Config.InputTag) == Key;
+    const bool bOwnsPress = bMashKey || (RhythmChart.TotalNotes > 0 && HasActiveQTE() && RhythmChart.UsesKey(Key));
     if (const bool* WasConsumed = HeldPhysicalKeys.Find(Key))
         return bOwnsPress || *WasConsumed;
     HeldPhysicalKeys.Add(Key, bOwnsPress);
     if (bOwnsPress && bActive && InputEvent != IE_Repeat && !CheckRequest())
     {
-        // 연출만 잠시 멈췄을 때는 같은 원이 계속 보여도 새 적중을 주지 않는다.
-        const ULevelSequencePlayer* SequencePlayer = RhythmSequencePlayer.Get();
-        if (!SequencePlayer || SequencePlayer->IsPlaying())
+        if (bMashKey)
+            SubmitMashPress();
+        else if (!RhythmSequencePlayer.IsValid() || RhythmSequencePlayer->IsPlaying())
             PublishProgress(Key);
     }
     return bOwnsPress;

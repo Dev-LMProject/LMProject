@@ -57,10 +57,10 @@ ALMPlayerController::ALMPlayerController()
 	LoreInventoryWidgetClass = InventoryWidget.Class;
 }
 
-// 리듬에 사용된 누름을 소비하고, 시작 전부터 눌렀던 키의 해제는 엔진에도 전달한다.
+// QTE 전용 누름은 점프와 전투 입력보다 먼저 소비하고, 키 해제는 엔진에도 전달한다.
 bool ALMPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
-	if (QTEComponent && QTEComponent->SubmitRhythmKey(Params.Key, Params.Event))
+	if (QTEComponent && QTEComponent->SubmitPhysicalKey(Params.Key, Params.Event))
 		return true;
 	return Super::InputKey(Params);
 }
@@ -1353,6 +1353,11 @@ ULMQTEComponent* ALMPlayerController::GetQTEComponent() const
 // 하드코딩한 Q 대신 현재 매핑의 실제 키 표시명을 얻는다.
 FText ALMPlayerController::GetQTEInputText(FGameplayTag InputTag) const
 {
+	if (QTEComponent)
+	{
+		const FKey MashKey = QTEComponent->GetMashKey(InputTag);
+		if (MashKey.IsValid()) return MashKey.GetDisplayName(false);
+	}
 	const TArray<FKey> Keys = GetQTEInputKeys(InputTag);
 	if (Keys.IsEmpty()) return FText::GetEmpty();
 	if (Keys[0] == EKeys::LeftMouseButton) return FText::AsCultureInvariant(TEXT("LMB"));
