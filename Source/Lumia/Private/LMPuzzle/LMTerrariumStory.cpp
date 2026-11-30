@@ -3,6 +3,8 @@
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/LightComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Components/WidgetSwitcher.h"
 #include "Blueprint/UserWidget.h"
@@ -68,9 +70,9 @@ void ALMTerrariumStory::BeginPlay()
 {
 	Super::BeginPlay();
 	// 설비 세 곳만 이 방에 E 요청을 전달한다. 정비 일지는 언제든 읽을 수 있다.
-	for (AActor* Device : {PlantingAccess.Get(), ArchiveAccess.Get(), SampleAccess.Get()})
-		if (IsValid(Device)) Device->SetOwner(this);
-	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
+	for (AActor* Device : {CultureAccess.Get(), ArchiveAccess.Get(), SampleAccess.Get()})
+		if (IsValid(Device) && Device->GetLevel() == GetLevel()) Device->SetOwner(this);
+	for (AActor* Record : {IssueRecord.Get(), CultureAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
@@ -83,11 +85,18 @@ void ALMTerrariumStory::BeginPlay()
 		Root->SetRelativeLocation(DisplayPosition - FVector(0,0,64));
 		ShowCapsule(Capsule, false);
 	}
-	if (IsValid(PlantedSprout))
-	{
-		GrownScale = PlantedSprout->GetActorScale3D();
-		PlantedSprout->SetActorHiddenInGame(true);
-	}
+    // 배양용 샘플의 표시 부품은 한 번만 수집하고 배양할 때만 갱신한다.
+    if (IsValid(CultureSample) && CultureSample->GetLevel() == GetLevel())
+    {
+        ShowCapsule(CultureSample, false);
+        TArray<UPrimitiveComponent*> Parts;
+        CultureSample->GetComponents(Parts);
+        for (UPrimitiveComponent* Part : Parts)
+            if (Part->ComponentHasTag(TEXT("CultureSignal"))) CultureSignals.Add(Part);
+    }
+    if (IsValid(CultureAccess))
+        CultureReadout = CultureAccess->FindComponentByTag<UTextRenderComponent>(TEXT("CultureReadout"));
+    UpdateCulture();
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(false);
 	Entrance->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::EnterRoom);
@@ -105,37 +114,33 @@ void ALMTerrariumStory::EnterRoom(UPrimitiveComponent* Overlapped, AActor* Other
 	bEntered = true;
 	if (!bPresented && !bRevealed)
 	{
-		if (Pump->Sound) Pump->Play();
-		ShowLine(LOCTEXT("Arrival", "가이드: 정비대에서 본 잎은 어디서 왔을까요? 필터가 새서 잎 검사대가 꺼졌어요. 수조 옆 밸브로 물길을 돌려 보세요."));
+		ShowLine(LOCTEXT("Arrival", "가이드: 이곳에는 유기체를 복원할 유전 정보가 보존되어 있습니다. DNA 검사대에서 손상된 연결을 복원하세요."));
 	}
 }
 
-// 수조에 물이 돌아온 순간 앞선 정비 흔적에 맥락을 부여한다.
-void ALMTerrariumStory::RestoreCirculation()
-{
-	bEntered = true;
-	Pump->FadeOut(1.f, 0.f);
-	ShowLine(LOCTEXT("ScanGoal", "물이 돌아 검사대가 켜졌어요. 검사대에서 잎맥을 이어 정비대에 남은 잎과 같은 식물을 찾으세요."), true);
-}
-
-// 잎맥을 대조하면 봉인된 표본을 전시 위치까지 올린다.
+// 복원한 DNA 캡슐을 검사대 배출구에 한 번만 내보낸다.
 void ALMTerrariumStory::PresentSample()
 {
-	if (bPresented) return;
-	bPresented = true;
-	ShowCapsule(Capsule, true);
-	Slide(Capsule, DisplayPosition, 1.6f);
-	SetArchivePage(1);
-
-	ShowLine(LOCTEXT("Specimen", "두 잎의 모양이 같아요. 보관함에는 이 식물의 보존 번호 B-07이 적혀 있어요. 창 옆 콘솔로 가세요."), true);
+    if (bPresented) return;
+    if (!IsValid(Capsule) || Capsule->GetLevel() != GetLevel())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("%s: assign the scanner DNA capsule from this level."), *GetPathName());
+        return;
+    }
+    bPresented = true;
+    ShowCapsule(Capsule, true);
+    Slide(Capsule, DisplayPosition, 1.6f);
+    SetArchivePage(1);
+    ShowLine(LOCTEXT("DNAReleased", "B-07 유전 정보 복원 완료. 검사대 배출구에서 E로 DNA 샘플을 받으세요."), true);
 }
 
 // 경비에게 공격받은 경험과 대비되는 인증 결과를 먼저 제시한다.
 void ALMTerrariumStory::Certify()
 {
-	ShowLine(LOCTEXT("CheckPlates", "콘솔에서 정비 권한을 확인했어요. 창을 열기 전에 세 장치를 점검해야 해요. 불이 켜진 순서대로 발판을 밟으세요."), true);
+	ShowLine(LOCTEXT("CheckPlates", "지원 기체 인증이 확인되었습니다. 불빛 순서대로 감압판을 밟아 배양 전력을 복구하세요."), true);
 }
 
+// 오답 후에도 샘플을 보유한 채 감압판 입력을 다시 시도하게 한다.
 void ALMTerrariumStory::RetryPlates()
 {
 	ShowLine(LOCTEXT("RetryOrder", "순서가 달랐어요. 콘솔에서 불빛을 다시 보고 같은 순서로 밟으세요."), true);
@@ -144,6 +149,9 @@ void ALMTerrariumStory::RetryPlates()
 // 기존 차광판이 올라가는 동안 조명을 켜고 수면의 소리를 들려준다.
 void ALMTerrariumStory::StartReveal()
 {
+	if (bPowerReady) return;
+	bPowerReady = true;
+	UpdateCulture();
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(true);
 	if (Water->Sound) Water->FadeIn(1.4f);
@@ -174,15 +182,15 @@ void ALMTerrariumStory::AdvanceReading()
 		return;
 	}
 	bRecovery = true;
-	if (SampleStage == ESampleStage::Sealed)
-		ShowLine(LOCTEXT("Recovery", "보관함에서 가지를 받아 유리 재배 캡슐에 심어 보세요. 보존 기록은 옆 모니터에서 다시 읽을 수 있어요."), true);
+	if (SampleStage == ESampleStage::Carried)
+		ShowLine(LOCTEXT("CultureGoal", "배양 전력이 복구되었습니다. 배양 장치에 DNA 샘플을 넣으세요. 보존 기록은 옆 모니터에서 다시 읽을 수 있습니다."), true);
 }
 
 // 기록 1·3은 창 생성과 입력 전환에 성공한 공용 Lore 경로에서만 부여한다.
 void ALMTerrariumStory::OnRecordOpened(bool bIssueLog)
 {
-	bool& bCollected = bIssueLog ? bMaintenance : bGrowthRecord;
-	if (bCollected || (!bIssueLog && SampleStage != ESampleStage::Grown)) return;
+	bool& bCollected = bIssueLog ? bMaintenance : bCultureRecord;
+	if (bCollected || (!bIssueLog && SampleStage != ESampleStage::Stable)) return;
 	bCollected = true;
 }
 
@@ -199,72 +207,89 @@ void ALMTerrariumStory::SetArchivePage(int32 Page) const
 	}
 }
 
-// 기존 E 요청으로 시료 수령, 캡슐 안에서의 재배, 관찰 기록 열람을 처리한다.
+// 기존 E 경로에서 DNA 수령과 전력 조건을 확인하고 배양을 한 번 시작한다.
 ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* Device)
 {
-	using EResult = ELMInteractionRequestHandling;
-	if (!IsValid(Device) || Device->GetOwner() != this) return EResult::Rejected;
-	if ((Device == ArchiveAccess || Device == SampleAccess) && !bRevealed)
-		ShowLine(bPresented ? LOCTEXT("AwaitPlates", "B-07을 찾았어요. 보관함과 기록을 열려면 콘솔에서 순서를 보고 바닥 스위치를 밟으세요.")
-			: LOCTEXT("Locked", "시료와 기록이 잠겨 있어요. 수조에서 물길을 복구한 뒤 잎 검사대에서 같은 잎을 찾으세요."), true);
-	else if (Device == PlantingAccess)
-	{
-		switch (SampleStage)
-		{
-		case ESampleStage::Sealed:
-			ShowLine(LOCTEXT("NeedCutting", "이 유리 캡슐은 가지를 심는 곳이에요. 창이 열리면 잎 검사대 옆 보관함에서 가지를 가져오세요."), true);
-			break;
-		case ESampleStage::Carried:
-			if (!IsValid(PlantedSprout)) return EResult::Rejected;
-			SampleStage = ESampleStage::Growing;
-			GrowthProgress = 0.f;
-			PlantedSprout->SetActorScale3D(GrownScale * 0.06f);
-			PlantedSprout->SetActorHiddenInGame(false);
-			SetActorTickEnabled(true);
-			ShowLine(LOCTEXT("Planted", "창 너머 나무에서 잘라 둔 가지를 캡슐 안의 흙에 심었어요. 가지 끝을 보세요."), true);
-			break;
-		case ESampleStage::Growing:
-			break;
-		case ESampleStage::Grown:
-			return EResult::PassThrough;
-		}
-	}
-	else if (Device == ArchiveAccess)
-		return EResult::PassThrough;
-	else if (Device == SampleAccess)
-	{
-		if (SampleStage != ESampleStage::Sealed) return EResult::Rejected;
-		SampleStage = ESampleStage::Carried;
-		ShowCapsule(Capsule, false);
-		if (ULMInteractionComponent* Input = Device->FindComponentByClass<ULMInteractionComponent>())
-			Input->SetInteractionTags({});
-		ShowLine(LOCTEXT("TakeToGrower", "보관함에서 B-07 나무의 가지를 꺼냈어요. 흙이 담긴 유리 재배 캡슐에서 E로 심으세요."), true);
-	}
-	else
-		return EResult::Rejected;
-	return EResult::Accepted;
+    using EResult = ELMInteractionRequestHandling;
+    if (!IsValid(Device) || Device->GetOwner() != this || Device->GetLevel() != GetLevel()) return EResult::Rejected;
+    if (Device == SampleAccess)
+    {
+        if (!bPresented || SampleStage != ESampleStage::Sealed) return EResult::Rejected;
+        SampleStage = ESampleStage::Carried;
+        ShowCapsule(Capsule, false);
+        if (ULMInteractionComponent* Input = Device->FindComponentByClass<ULMInteractionComponent>())
+            Input->SetInteractionTags({});
+        OnSampleTaken.Broadcast();
+        ShowLine(LOCTEXT("CarryDNA", "B-07 DNA 샘플을 확보했습니다. 콘솔에서 불빛 순서를 확인하고 감압판으로 배양 전력을 복구하세요."), true);
+        return EResult::Accepted;
+    }
+    if (Device == CultureAccess)
+    {
+        if (SampleStage == ESampleStage::Stable) return EResult::PassThrough;
+        if (SampleStage == ESampleStage::Culturing) return EResult::Accepted;
+        if (SampleStage == ESampleStage::Sealed)
+            ShowLine(LOCTEXT("NeedDNA", "DNA 검사대에서 유전 정보를 복원하고 봉인 샘플을 먼저 받으세요."), true);
+        else if (!bPowerReady)
+            ShowLine(LOCTEXT("NeedCulturePower", "DNA 샘플은 확보했습니다. 콘솔의 불빛 순서대로 감압판을 밟아 배양 전력을 복구하세요."), true);
+        else
+        {
+            // 배치 오류가 있을 때 샘플을 소비하거나 완료로 진행하지 않는다.
+            if (!IsValid(CultureSample) || CultureSample->GetLevel() != GetLevel() || CultureSignals.IsEmpty())
+            {
+                UE_LOG(LogTemp, Warning, TEXT("%s: assign a DNA culture sample with CultureSignal components."), *GetPathName());
+                return EResult::Rejected;
+            }
+            SampleStage = ESampleStage::Culturing;
+            CultureProgress = 0.f;
+            ShowCapsule(CultureSample, true);
+            UpdateCulture();
+            SetActorTickEnabled(true);
+            ShowLine(LOCTEXT("CultureStarted", "DNA 샘플 투입 완료. 보존된 유전 정보를 바탕으로 유기체 배양을 시작합니다."), true);
+        }
+        return EResult::Accepted;
+    }
+    if (Device == ArchiveAccess)
+    {
+        if (bRevealed) return EResult::PassThrough;
+        ShowLine(LOCTEXT("ArchivePower", "보존 기록은 전력이 복구되면 열립니다. DNA 샘플을 확보한 뒤 감압판 점검을 마치세요."), true);
+        return EResult::Accepted;
+    }
+    return EResult::Rejected;
 }
 
-// 바닥에 고정된 뿌리를 기준으로 키가 먼저 자라고 잎이 차츰 펼쳐진다.
+// 배양 중에만 진행도를 올리고 안정 상태에 도달하면 갱신을 멈춘다.
 void ALMTerrariumStory::Tick(float DeltaSeconds)
 {
-	Super::Tick(DeltaSeconds);
-	if (!IsValid(PlantedSprout))
-	{
-		SetActorTickEnabled(false);
-		SampleStage = ESampleStage::Carried;
-		return;
-	}
-	GrowthProgress = FMath::Min(GrowthProgress + DeltaSeconds / FMath::Max(0.1f, GrowthSeconds), 1.f);
-	const float Height = FMath::SmoothStep(0.f, .85f, GrowthProgress);
-	const float Spread = FMath::SmoothStep(.12f, 1.f, GrowthProgress);
-	PlantedSprout->SetActorScale3D(GrownScale * FVector(.06f + .94f * Spread, .06f + .94f * Spread, .06f + .94f * Height));
-	if (GrowthProgress >= 1.f)
-	{
-		SetActorTickEnabled(false);
-		SampleStage = ESampleStage::Grown;
-		ShowLine(LOCTEXT("NewLeaves", "심은 가지에서 새잎이 났어요. 이 나무를 한 그루 더 키울 수 있겠어요. E로 관찰 기록을 읽으세요."), true);
-	}
+    Super::Tick(DeltaSeconds);
+    if (SampleStage != ESampleStage::Culturing) return;
+    if (!IsValid(CultureSample))
+    {
+        SetActorTickEnabled(false);
+        SampleStage = ESampleStage::Carried;
+        return;
+    }
+    CultureProgress = FMath::Clamp(CultureProgress + DeltaSeconds / FMath::Max(0.1f, CultureSeconds), 0.f, 1.f);
+    if (CultureProgress >= 1.f)
+    {
+        SetActorTickEnabled(false);
+        SampleStage = ESampleStage::Stable;
+        ShowLine(LOCTEXT("CultureStable", "배양 안정. 유기체 복원의 가능성을 확인했습니다. E로 복원 기록을 확보하세요."), true);
+    }
+    UpdateCulture();
+}
+
+// 식물 확대 대신 챔버의 신호 밝기와 진행 표시를 함께 바꾼다.
+void ALMTerrariumStory::UpdateCulture()
+{
+    for (UPrimitiveComponent* Part : CultureSignals)
+        if (IsValid(Part)) Part->SetCustomPrimitiveDataFloat(0, CultureProgress);
+    if (!IsValid(CultureReadout)) return;
+    if (SampleStage == ESampleStage::Stable)
+        CultureReadout->SetText(LOCTEXT("CultureDone", "배양 안정 / E 복원 기록"));
+    else if (SampleStage == ESampleStage::Culturing)
+        CultureReadout->SetText(FText::Format(LOCTEXT("CultureProgress", "DNA 배양 중  {0}%"), FText::AsNumber(FMath::FloorToInt(CultureProgress * 100.f))));
+    else
+        CultureReadout->SetText(bPowerReady ? LOCTEXT("CultureReady", "전력 정상 / E DNA 샘플 투입") : LOCTEXT("CultureNoPower", "배양 전력 대기"));
 }
 
 // 넓이가 작은 화면에서도 비율을 맞추며 로어 UI보다 아래에 입력을 받지 않는 자막을 둔다.
@@ -289,7 +314,7 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 			   .ShadowOffset(FVector2D(2,2)).ShadowColorAndOpacity(FLinearColor::Black)]]];
 		View->AddViewportWidgetContent(Captions.ToSharedRef(), 0);
 	}
-	Speech->SetColorAndOpacity(bGoal ? FLinearColor(.62f,1.f,.84f) : FLinearColor::White);
+	Speech->SetColorAndOpacity(bGoal ? FLinearColor(.50f,.90f,1.f) : FLinearColor::White);
 	Speech->SetText(Message);
 	GetWorldTimerManager().SetTimer(SpeechTimer, FTimerDelegate::CreateWeakLambda(this, [this] { Speech->SetText(FText()); }), CaptionSeconds, false);
 }
@@ -297,7 +322,7 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 // 레벨 밖에 자막이 남지 않게 뷰포트 연결과 지연 안내를 해제한다.
 void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	for (AActor* Record : {IssueRecord.Get(), PlantingAccess.Get()})
+	for (AActor* Record : {IssueRecord.Get(), CultureAccess.Get()})
 	{
 		if (!IsValid(Record)) continue;
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
@@ -314,3 +339,62 @@ void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 }
 
 #undef LOCTEXT_NAMESPACE
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLMDNACultureFlowTest, "Lumia.Puzzle.DNA.SampleAndCulture", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// 실제 요청 처리로 선행 조건·중복 수령·배양 재입력을 함께 확인한다.
+bool FLMDNACultureFlowTest::RunTest(const FString& Parameters)
+{
+    using EResult = ELMInteractionRequestHandling;
+    UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Isolated test world"), TestWorld)) return false;
+    ALMTerrariumStory* Room = TestWorld->SpawnActor<ALMTerrariumStory>();
+    AActor* ScannerDevice = TestWorld->SpawnActor<AActor>();
+    AActor* CultureDevice = TestWorld->SpawnActor<AActor>();
+    AStaticMeshActor* SampleBody = TestWorld->SpawnActor<AStaticMeshActor>();
+    AStaticMeshActor* CultureBody = TestWorld->SpawnActor<AStaticMeshActor>();
+    SampleBody->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+    ScannerDevice->SetOwner(Room);
+    CultureDevice->SetOwner(Room);
+    Room->SampleAccess = ScannerDevice;
+    Room->CultureAccess = CultureDevice;
+    Room->Capsule = SampleBody;
+    int32 PickupCount = 0;
+    Room->OnSampleTaken.AddLambda([&PickupCount] { ++PickupCount; });
+
+    TestTrue(TEXT("No sample before restoration"), Room->RequestArchiveAccess(ScannerDevice) == EResult::Rejected);
+    Room->RequestArchiveAccess(CultureDevice);
+    TestFalse(TEXT("Early culture request does not grant a sample"), Room->HasSample());
+    Room->PresentSample();
+    Room->PresentSample();
+    TestTrue(TEXT("Restored sample can be collected"), Room->RequestArchiveAccess(ScannerDevice) == EResult::Accepted);
+    TestTrue(TEXT("Duplicate pickup is rejected"), Room->RequestArchiveAccess(ScannerDevice) == EResult::Rejected);
+    TestEqual(TEXT("Console receives one pickup"), PickupCount, 1);
+
+    Room->RequestArchiveAccess(CultureDevice);
+    TestTrue(TEXT("No power preserves carried sample"), Room->SampleStage == ALMTerrariumStory::ESampleStage::Carried);
+    Room->StartReveal();
+    TestTrue(TEXT("Power is ready before the reveal timer finishes"), Room->bPowerReady);
+    TestTrue(TEXT("Missing culture visual rejects without consumption"), Room->RequestArchiveAccess(CultureDevice) == EResult::Rejected);
+    TestTrue(TEXT("Failed start preserves sample"), Room->SampleStage == ALMTerrariumStory::ESampleStage::Carried);
+    Room->CultureSample = CultureBody;
+    Room->CultureSignals.Add(CultureBody->GetStaticMeshComponent());
+    TestTrue(TEXT("Sample and power allow culture"), Room->RequestArchiveAccess(CultureDevice) == EResult::Accepted);
+    Room->Tick(2.f);
+    const float MidProgress = Room->CultureProgress;
+    Room->RequestArchiveAccess(CultureDevice);
+    TestEqual(TEXT("Repeated input does not restart culture"), Room->CultureProgress, MidProgress);
+    Room->Tick(10.f);
+    TestEqual(TEXT("Culture progress is clamped"), Room->CultureProgress, 1.f);
+    TestTrue(TEXT("Stable culture exposes the existing Lore path"), Room->RequestArchiveAccess(CultureDevice) == EResult::PassThrough);
+    TestFalse(TEXT("Stable culture stops ticking"), Room->IsActorTickEnabled());
+    TestTrue(TEXT("Foreign device is rejected"), Room->RequestArchiveAccess(SampleBody) == EResult::Rejected);
+    TestWorld->DestroyWorld(false);
+    return true;
+}
+#endif
