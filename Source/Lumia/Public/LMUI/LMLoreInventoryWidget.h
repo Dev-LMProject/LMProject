@@ -8,10 +8,11 @@ class ULMLoreInventoryRow;
 class ULMLoreWidget;
 class UButton;
 class UScrollBox;
+class USizeBox;
 class UTextBlock;
-class UWidgetSwitcher;
+class UVerticalBox;
 
-// 획득한 로어의 제목 목록과 기존 상세 창을 한 화면에서 전환한다.
+// 왼쪽 기존 로어 카드와 오른쪽 수집 목록을 한 화면에 유지한다.
 UCLASS(Abstract, Blueprintable)
 class LUMIA_API ULMLoreInventoryWidget : public UUserWidget
 {
@@ -28,16 +29,20 @@ protected:
 	// 외부에서 인벤토리를 제거했을 때도 게임 입력을 복원한다.
 	virtual void NativeDestruct() override;
 
-	// 상세 창에서는 목록으로, 목록에서는 플레이로 돌아간다.
+	// 목록과 본문 어디에 포커스가 있어도 기록함 전체를 닫는다.
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
-	// WBP에 목록 페이지를 두고 재열람 중에만 상세 페이지를 추가한다.
+	// 기존 로어 카드 위젯을 담는 왼쪽 영역이다.
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UWidgetSwitcher> Pages;
+	TObjectPtr<USizeBox> LoreView;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UScrollBox> LoreList;
+
+	// 오른쪽 ScrollBox 안에 기록 버튼을 세로로 나열한다.
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UVerticalBox> LoreRows;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> EmptyText;
@@ -49,11 +54,20 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Lore")
 	TSubclassOf<ULMLoreInventoryRow> RowClass;
 
-	// 선택한 원본에 지정된 상세 창을 두 번째 페이지에 연다.
-	void ReadLore(TWeakObjectPtr<ULMLoreData> LoreData);
+	UPROPERTY(Transient)
+	TObjectPtr<ULMLoreWidget> ActiveDetail;
 
-	// 현재 상세 창을 제거하고 목록에 키보드 포커스를 돌려준다.
-	void ReturnToList(ULMLoreWidget* Detail);
+	TWeakObjectPtr<ULMLoreData> SelectedData;
+	TWeakObjectPtr<ULMLoreInventoryRow> SelectedRow;
+	bool bIsChangingLore = false;
+	bool bIsClosingInventory = false;
+
+	// 목록을 유지한 채 왼쪽 카드의 원본과 선택 표시만 교체한다.
+	void ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWeakObjectPtr<ULMLoreInventoryRow> Row);
+
+	// 기존 카드의 닫기 연출이 끝나면 기록함 전체를 닫는다.
+	UFUNCTION()
+	void RequestCloseInventory();
 
 	// 인벤토리를 소유한 컨트롤러에 닫기를 요청한다.
 	UFUNCTION()

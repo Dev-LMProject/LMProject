@@ -1,6 +1,7 @@
 #include "LMUI/LMLoreInventoryRow.h"
 
 #include "Components/Button.h"
+#include "Components/Border.h"
 #include "Components/TextBlock.h"
 #include "LMUI/LMLoreData.h"
 
@@ -13,8 +14,19 @@ bool ULMLoreInventoryRow::InitializeRow(const ULMLoreData* LoreData, FSimpleDele
 
 	TitleText->SetText(LoreData->Title.IsEmpty() ? LOCTEXT("Untitled", "제목 없는 기록") : LoreData->Title);
 	OnSelected = MoveTemp(_OnSelected);
+	NormalTitleColor = TitleText->GetColorAndOpacity();
+	SetSelected(false);
 	SelectButton->OnClicked.AddUniqueDynamic(this, &ThisClass::SelectLore);
 	return true;
+}
+
+// 표시선은 숨겨도 폭을 유지하여 선택할 때 제목 위치가 흔들리지 않게 한다.
+void ULMLoreInventoryRow::SetSelected(bool bSelected)
+{
+	if (SelectedMark)
+		SelectedMark->SetVisibility(bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	if (TitleText)
+		TitleText->SetColorAndOpacity(bSelected ? FSlateColor(SelectedColor) : NormalTitleColor);
 }
 
 // 수명 검사를 포함한 선택 콜백으로 로어를 연다.

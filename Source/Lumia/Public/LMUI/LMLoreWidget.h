@@ -24,6 +24,12 @@ public:
 	// 로어 원본과 닫기 연출이 끝나면 돌아갈 화면을 연결한다.
 	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed);
 
+	// 열려 있는 카드에서 제목과 본문만 교체하며 같은 기록은 읽던 위치를 유지한다.
+	bool UpdateLore(ULMLoreData* _LoreData);
+
+	// 목록이 닫기 연출 도중 다른 기록을 열지 않게 한다.
+	bool IsClosingLore() const { return bIsClosingLore; }
+
 	// 화면을 제거하기 전에 로어 원본과 닫기 동작의 연결을 해제한다.
 	void ClearLore();
 
