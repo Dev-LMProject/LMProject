@@ -9,7 +9,6 @@
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "Kismet/GameplayStatics.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
@@ -40,28 +39,6 @@ namespace
 		return 3.0f + 0.5f * SuccessfulNotes;
 	}
 	static_assert(GetParryRhythmGroggySeconds(0) == 3.0f && GetParryRhythmGroggySeconds(1) == 3.5f && GetParryRhythmGroggySeconds(4) == 5.0f);
-
-	// 여러 타격이 같은 애셋을 써도 지정된 경로만 한 번씩 요청한다.
-	void AddFeedbackPaths(const FLMBossCombatFeedback& Feedback, TArray<FSoftObjectPath>& Paths)
-	{
-		if (!Feedback.Sound.IsNull())
-			Paths.AddUnique(Feedback.Sound.ToSoftObjectPath());
-		if (!Feedback.Effect.IsNull())
-			Paths.AddUnique(Feedback.Effect.ToSoftObjectPath());
-	}
-
-	// 사운드 애셋을 읽은 뒤 스트리밍 음원의 첫 재생 청크도 미리 요청한다.
-	void PrimeFeedbackSounds(TSharedPtr<FStreamableHandle> LoadedFeedback)
-	{
-		if (!LoadedFeedback) return;
-		TArray<USoundBase*> LoadedSounds;
-		LoadedFeedback->GetLoadedAssets(LoadedSounds);
-		for (USoundBase* LoadedSound : LoadedSounds)
-		{
-			if (LoadedSound)
-				UGameplayStatics::PrimeSound(LoadedSound);
-		}
-	}
 }
 
 // 배치되거나 스폰된 시길룸에 AI가 빙의하도록 하고 몸체 수명의 전투 객체를 생성한다.
@@ -94,6 +71,13 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	BossAttributes = CreateDefaultSubobject<ULMCombatAttributeSet>(TEXT("CombatAttributes"));
 }
 
+// 보스가 피해를 받았을 때 쓸 전용 연출도 공격과 같은 요청으로 읽는다.
+void ALMBossMonsterCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	Super::CollectFeedbackPaths(Paths);
+	HitFeedback.AddAssetPaths(Paths);
+}
+
 // 공통 ASC 연결이 끝나면 보스 BP가 지정한 능력을 부여하고 준비를 알린다.
 void ALMBossMonsterCharacter::BeginPlay()
 {
@@ -101,17 +85,6 @@ void ALMBossMonsterCharacter::BeginPlay()
 	InitializeAbilitySystem(this, BossASC.Get());
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	if (!HasAuthority()) return;
-
-	// 전투 입력 전에 요청하고 보스가 월드를 떠날 때까지 핸들로 애셋을 보관한다.
-	TArray<FSoftObjectPath> FeedbackPaths;
-	AddFeedbackPaths(HitFeedback, FeedbackPaths);
-	for (const auto& Entry : AttackFeedback)
-	{
-		if (IsValid(Entry.Key.Get()))
-			AddFeedbackPaths(Entry.Value, FeedbackPaths);
-	}
-	if (!FeedbackPaths.IsEmpty())
-		CombatFeedbackLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(FeedbackPaths), FStreamableDelegateWithHandle::CreateStatic(&PrimeFeedbackSounds));
 
 	// 몸체의 속성이 연결되고 공격 세트가 지정된 경우에만 전투를 시작한다.
 	const bool bHasOwnAttributes = IsValid(BossASC.Get()) && IsValid(BossAttributes.Get()) && GetAbilitySystemComponent() == BossASC.Get() && BossASC->GetSet<ULMCombatAttributeSet>() == BossAttributes.Get();
@@ -363,10 +336,6 @@ void ALMBossMonsterCharacter::StopMelee(int64 _Run)
 void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
-	// 진행 중인 연출 로드와 대기 중인 오디오 프라임 콜백을 함께 정리한다.
-	if (CombatFeedbackLoad)
-		CombatFeedbackLoad->CancelHandle();
-	CombatFeedbackLoad.Reset();
 	// 맵을 떠나면 대기 중인 패링 콜백과 이 보스가 보관한 시퀀스를 함께 해제한다.
 	if (ParrySequenceLoad)
 		ParrySequenceLoad->CancelHandle();
@@ -390,16 +359,16 @@ bool FLMBossFeedbackPathsTest::RunTest(const FString& Parameters)
 {
 	FLMBossCombatFeedback Feedback;
 	TArray<FSoftObjectPath> Paths;
-	AddFeedbackPaths(Feedback, Paths);
+	Feedback.AddAssetPaths(Paths);
 	TestTrue(TEXT("Empty slots request nothing"), Paths.IsEmpty());
 	Feedback.Sound = FSoftObjectPath(TEXT("/Game/Tests/A_LM_TestHit.A_LM_TestHit"));
-	AddFeedbackPaths(Feedback, Paths);
+	Feedback.AddAssetPaths(Paths);
 	TestEqual(TEXT("Sound can be assigned on its own"), Paths.Num(), 1);
 	TestTrue(TEXT("The assigned sound is included"), Paths.Contains(Feedback.Sound.ToSoftObjectPath()));
 	Feedback.Effect = FSoftObjectPath(TEXT("/Game/Tests/NS_LM_TestHit.NS_LM_TestHit"));
-	AddFeedbackPaths(Feedback, Paths);
+	Feedback.AddAssetPaths(Paths);
 	Feedback.Sound.Reset();
-	AddFeedbackPaths(Feedback, Paths);
+	Feedback.AddAssetPaths(Paths);
 	TestEqual(TEXT("Shared assets are requested once"), Paths.Num(), 2);
 	TestTrue(TEXT("The Niagara slot is included"), Paths.Contains(Feedback.Effect.ToSoftObjectPath()));
 	return true;

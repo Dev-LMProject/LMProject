@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
 #include "GameFramework/Character.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMBaseCharacter.generated.h"
 
 class UAnimMontage;
@@ -11,10 +12,29 @@ class ULMAttackData;
 class UGameplayEffect;
 class UMotionWarpingComponent;
 class USkeletalMeshComponent;
+class UNiagaraSystem;
+class USoundBase;
 
 struct FGameplayTag;
 struct FGameplayEffectSpec;
 struct FLMTraceSocketPair;
+struct FStreamableHandle;
+
+// 기존 보스 BP에 저장된 구조체 이름을 유지하면서 모든 공격자가 같은 선택 슬롯을 쓴다.
+USTRUCT(BlueprintType, meta = (DisplayName = "LM Combat Feedback"))
+struct LUMIA_API FLMBossCombatFeedback
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Combat|Effects", meta = (ToolTip = "한 번 재생하고 끝나는 사운드를 지정합니다."))
+	TSoftObjectPtr<USoundBase> Sound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Combat|Effects", meta = (DisplayName = "Niagara Effect", ToolTip = "재생이 끝나면 자동으로 종료되는 Niagara System을 지정합니다."))
+	TSoftObjectPtr<UNiagaraSystem> Effect;
+
+	// 지정된 사운드와 Niagara만 중복 없이 프리로드 목록에 넣는다.
+	void AddAssetPaths(TArray<FSoftObjectPath>& Paths) const;
+};
 
 /** 전투 진영을 구분하며 중립 대상은 자동 적대 관계에서 제외한다. */
 UENUM(BlueprintType)
@@ -37,6 +57,10 @@ public:
 	
 	/** 캐릭터가 참조 중인 ASC를 GAS 인터페이스로 제공한다. */
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+	// 타격창의 실제 공격 데이터를 키로 사용하고 이펙트와 소리는 각각 비울 수 있다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat|Effects")
+	TMap<TObjectPtr<ULMAttackData>, FLMBossCombatFeedback> AttackFeedback;
 	
 	/**
 	 * 공격자 정보를 보존해 이 피격자의 ASC에 피해를 적용하고 HP 계산은 AttributeSet에 맡긴다.
@@ -97,6 +121,12 @@ public:
 	TObjectPtr<UAnimMontage> DodgeMontage;
 
 protected:
+	// 전투에 사용할 BP 연출을 캐릭터가 등장할 때 비동기로 읽는다.
+	virtual void BeginPlay() override;
+
+	// 몸체별로 지정된 공격과 추가 연출의 소프트 경로를 한 요청으로 모은다.
+	virtual void CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const;
+
 	// 종류별 BP에서 설정하며 ASC 재연결 때 다시 채우지 않는다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat", meta = (ClampMin = "1", ClampMax = "100000"))
 	int32 StartHealth = 100;
@@ -163,6 +193,8 @@ protected:
 	bool bCanReceiveCombatDamage = true;
 
 private:
+	TSharedPtr<FStreamableHandle> CombatFeedbackLoad;
+
 	// 컴포넌트가 루트 모션을 처리하기 직전에 대상 방향과 접촉 위치를 맞춘다.
 	UFUNCTION()
 	void RefreshWarpTarget(UMotionWarpingComponent* Warping);

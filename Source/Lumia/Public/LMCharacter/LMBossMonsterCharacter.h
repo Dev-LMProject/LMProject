@@ -19,25 +19,10 @@ class ULMAttackData;
 class ULMAbilitySystemComponent;
 class ULMAttackAbility;
 class ULMCombatAttributeSet;
-class UNiagaraSystem;
-class USoundBase;
 
 class ULMQTEComponent;
 class ULMQTEWidget;
 class ULMRuntimeRhythmWidget;
-
-// 보스 BP에서 한 번 재생하고 끝나는 공격·피격 소리와 이펙트를 각각 지정한다.
-USTRUCT(BlueprintType)
-struct LUMIA_API FLMBossCombatFeedback
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Boss|Effects", meta = (ToolTip = "한 번 재생하고 끝나는 사운드를 지정합니다."))
-	TSoftObjectPtr<USoundBase> Sound;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Boss|Effects", meta = (DisplayName = "Niagara Effect", ToolTip = "재생이 끝나면 자동으로 종료되는 Niagara System을 지정합니다."))
-	TSoftObjectPtr<UNiagaraSystem> Effect;
-};
 
 // 시퀀서 이벤트 키 하나의 이름과 입력, 화면 위치 및 판정이다.
 USTRUCT(BlueprintType)
@@ -157,15 +142,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Boss", meta = (ClampMin = "1.0", Units = "cm"))
 	float MeleeRange = 200.0f;
 
-	// 몽타주 타격창의 실제 공격 데이터와 같은 키를 사용한다.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Boss|Effects")
-	TMap<TObjectPtr<ULMAttackData>, FLMBossCombatFeedback> AttackFeedback;
-
 	// 보스의 HP가 감소한 접점에서 재생한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Boss|Effects")
 	FLMBossCombatFeedback HitFeedback;
 
 protected:
+	// 보스 피격 소리와 이펙트도 공격 연출과 함께 읽는다.
+	virtual void CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const override;
+
 	// 시길룸을 ASC에 연결하고 공격 세트를 부여한다.
 	virtual void BeginPlay() override;
 
@@ -272,7 +256,6 @@ private:
 	int32 ParryRhythmRequestId = INDEX_NONE;
 
 	TSharedPtr<FStreamableHandle> ParrySequenceLoad;
-	TSharedPtr<FStreamableHandle> CombatFeedbackLoad;
 	TWeakObjectPtr<ULMQTEComponent> ParryRhythmQTE;
 	TWeakObjectPtr<ALMPlayerCameraManager> ParryRhythmCamera;
 	TWeakObjectPtr<ULevelSequencePlayer> ParryRhythmSequencePlayer;
