@@ -1,22 +1,16 @@
 #include "LMUI/LMLoreInventoryWidget.h"
 
-#include "Blueprint/WidgetTree.h"
-#include "Components/NativeWidgetHost.h"
+#include "Components/Button.h"
+#include "Components/ScrollBox.h"
+#include "Components/TextBlock.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/GameInstance.h"
 #include "InputCoreTypes.h"
 #include "LMPlayer/LMLoreInventorySubsystem.h"
 #include "LMPlayer/LMPlayerController.h"
 #include "LMUI/LMLoreData.h"
+#include "LMUI/LMLoreInventoryRow.h"
 #include "LMUI/LMLoreWidget.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/Input/SButton.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SScrollBox.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/Text/STextBlock.h"
-
-#define LOCTEXT_NAMESPACE "LMLoreInventory"
 
 // 로어가 한 건도 없어도 인벤토리가 닫기 키를 받게 한다.
 ULMLoreInventoryWidget::ULMLoreInventoryWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -24,73 +18,39 @@ ULMLoreInventoryWidget::ULMLoreInventoryWidget(const FObjectInitializer& ObjectI
 	SetIsFocusable(true);
 }
 
-// 목록을 유지한 채 상세 창만 바꿀 수 있도록 두 화면의 부모를 만든다.
-TSharedRef<SWidget> ULMLoreInventoryWidget::RebuildWidget()
+// 디자이너의 목록에 원본을 획득 순서대로 연결한 뒤 화면을 열 수 있게 한다.
+bool ULMLoreInventoryWidget::InitializeInventory()
 {
-	if (!WidgetTree)
-		Initialize();
-	if (!Pages)
-	{
-		Pages = WidgetTree->ConstructWidget<UWidgetSwitcher>();
-		WidgetTree->RootWidget = Pages;
-		Pages->AddChild(WidgetTree->ConstructWidget<UNativeWidgetHost>());
-	}
-
-	CastChecked<UNativeWidgetHost>(Pages->GetWidgetAtIndex(0))->SetContent(BuildLoreList());
-	return Super::RebuildWidget();
-}
-
-// 게임 인스턴스가 보관한 원본으로 목록을 채워 레벨 이동 뒤에도 같은 제목을 선택하게 한다.
-TSharedRef<SWidget> ULMLoreInventoryWidget::BuildLoreList()
-{
+	// 디자이너 연결이 빠진 창은 열기 전에 취소해 플레이 입력을 유지한다.
+	if (!Pages || Pages->GetChildrenCount() != 1 || !LoreList || !EmptyText || !CloseButton || !RowClass)
+		return false;
 	const ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
-	TSharedRef<SScrollBox> Rows = SNew(SScrollBox).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll);
-	if (!Inventory || Inventory->GetCollectedLore().IsEmpty())
-		Rows->AddSlot()[SNew(STextBlock).Text(LOCTEXT("Empty", "아직 수집한 로어가 없습니다."))];
-	else
+	if (!Inventory) return false;
+
+	LoreList->ClearChildren();
+	for (ULMLoreData* Entry : Inventory->GetCollectedLore())
 	{
-		for (ULMLoreData* Entry : Inventory->GetCollectedLore())
-		{
-			if (!IsValid(Entry)) continue;
-			Rows->AddSlot().Padding(0, 2)
-			[
-				SNew(SButton).HAlign(HAlign_Left).ContentPadding(FMargin(14, 9))
-				.OnClicked_UObject(this, &ThisClass::ReadLore, TWeakObjectPtr<ULMLoreData>(Entry))
-				[
-					SNew(STextBlock).AutoWrapText(true).Text(Entry->Title.IsEmpty() ? LOCTEXT("Untitled", "제목 없는 기록") : Entry->Title)
-				]
-			];
-		}
+		if (!IsValid(Entry)) continue;
+		ULMLoreInventoryRow* Row = CreateWidget<ULMLoreInventoryRow>(this, RowClass);
+		if (!IsValid(Row) || !Row->InitializeRow(Entry, FSimpleDelegate::CreateUObject(this, &ThisClass::ReadLore, TWeakObjectPtr<ULMLoreData>(Entry))))
+			return false;
+		LoreList->AddChild(Row);
 	}
 
-	return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.022f, .014f, .029f, .96f)).Padding(FMargin(40, 28))
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-			[
-				SNew(STextBlock).Text(LOCTEXT("Title", "로어 인벤토리")).Font(FCoreStyle::GetDefaultFontStyle("Bold", 24))
-			]
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SButton).ContentPadding(FMargin(12, 6)).Text(LOCTEXT("Close", "닫기 (Esc)")).OnClicked_UObject(this, &ThisClass::CloseInventory)
-			]
-		]
-		+ SVerticalBox::Slot().FillHeight(1)[Rows]
-	];
+	EmptyText->SetVisibility(LoreList->HasAnyChildren() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	CloseButton->OnClicked.AddUniqueDynamic(this, &ThisClass::CloseInventory);
+	return true;
 }
 
 // 위젯과 데이터가 준비됐을 때만 목록에서 상세 창으로 전환한다.
-FReply ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData)
+void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData)
 {
 	if (!IsInViewport() || !LoreData.IsValid() || !LoreData->WidgetClass || Pages->GetNumWidgets() != 1)
-		return FReply::Handled();
+		return;
 
 	ULMLoreWidget* Detail = CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass);
 	if (!IsInViewport() || !IsValid(Detail) || !Detail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::ReturnToList, Detail)))
-		return FReply::Handled();
+		return;
 
 	// 상세 창의 생성 이벤트가 화면을 닫은 경우 포커스를 다시 가져오지 않는다.
 	Pages->AddChild(Detail);
@@ -99,7 +59,6 @@ FReply ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData)
 		Pages->SetActiveWidget(Detail);
 		Detail->SetFocus();
 	}
-	return FReply::Handled();
 }
 
 // 목록의 스크롤 위치와 일시정지를 유지한 채 상세 창만 제거한다.
@@ -120,11 +79,10 @@ void ULMLoreInventoryWidget::ReturnToList(ULMLoreWidget* Detail)
 }
 
 // 버튼과 키보드 모두 같은 컨트롤러의 닫기 경로를 사용한다.
-FReply ULMLoreInventoryWidget::CloseInventory()
+void ULMLoreInventoryWidget::CloseInventory()
 {
 	if (ALMPlayerController* LoreController = GetOwningPlayer<ALMPlayerController>())
 		LoreController->CloseLoreWidget(this);
-	return FReply::Handled();
 }
 
 // 제거 콜백에서도 현재 인벤토리가 소유한 입력만 복원한다.
@@ -140,12 +98,9 @@ FReply ULMLoreInventoryWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometr
 	if (InKeyEvent.GetKey() != EKeys::Escape)
 		return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 	if (InKeyEvent.IsRepeat()) return FReply::Handled();
-	if (ULMLoreWidget* Detail = Cast<ULMLoreWidget>(Pages->GetActiveWidget()))
-	{
+	if (ULMLoreWidget* Detail = Cast<ULMLoreWidget>(Pages ? Pages->GetActiveWidget() : nullptr))
 		Detail->RequestClose();
-		return FReply::Handled();
-	}
-	return CloseInventory();
+	else
+		CloseInventory();
+	return FReply::Handled();
 }
-
-#undef LOCTEXT_NAMESPACE

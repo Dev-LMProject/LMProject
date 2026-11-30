@@ -23,6 +23,7 @@ class ULMHackingComponent;
 class ULMHackingWidget;
 class ULMInteractionComponent;
 class ULMLoreData;
+class ULMLoreInventoryWidget;
 class ULMAbilitySystemComponent;
 class UGameplayAbility;
 class ULMCubePanel;
@@ -239,6 +240,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> ActiveLoreWidget = nullptr;
 	TWeakObjectPtr<ULMInteractionComponent> ActiveLoreInteraction;
+
+	// 디자이너에서 편집한 로어 인벤토리 클래스를 보관한다.
+	UPROPERTY()
+	TSubclassOf<ULMLoreInventoryWidget> LoreInventoryWidgetClass;
 
 	// 창 생성과 정리 중 재진입 및 중복 상태 복원을 막는다.
 	bool bIsChangingLoreWidget = false;

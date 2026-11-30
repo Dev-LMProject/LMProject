@@ -25,6 +25,7 @@
 #include "LMPlayer/LMPlayerState.h"
 #include "LMPlayer/LMInputConfig.h"
 #include "LMPlayer/LMLoreInventorySubsystem.h"
+#include "UObject/ConstructorHelpers.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Abilities/GameplayAbility.h"
 #include "LMCharacter/LMBaseCharacter.h"
@@ -45,11 +46,15 @@
 #include "NiagaraSystem.h"
 #include "Camera/CameraShakeBase.h"
 
-// 공통 카메라와 한 명의 플레이어가 사용할 QTE 판정을 준비한다.
+// 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
 ALMPlayerController::ALMPlayerController()
 {
 	PlayerCameraManagerClass = ALMPlayerCameraManager::StaticClass();
 	QTEComponent = CreateDefaultSubobject<ULMQTEComponent>(TEXT("QTEComponent"));
+
+	// 기본 위젯을 하드 참조해 패키지 빌드에도 디자이너 애셋을 포함한다.
+	static ConstructorHelpers::FClassFinder<ULMLoreInventoryWidget> InventoryWidget(TEXT("/Game/UI/WBP_LM_LoreInventory"));
+	LoreInventoryWidgetClass = InventoryWidget.Class;
 }
 
 // 리듬에 사용된 누름을 소비하고, 시작 전부터 눌렀던 키의 해제는 엔진에도 전달한다.
@@ -529,9 +534,11 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	const TWeakObjectPtr<ULMLoreData> RequestedData(LoreData);
 	const bool bFromCard = LoreData != nullptr;
 
+	UClass* ScreenClass = bFromCard ? LoreData->WidgetClass.Get() : LoreInventoryWidgetClass.Get();
+	if (!ScreenClass) return false;
+
 	// 생성 콜백에서도 카드가 제거되면 현재 요청을 취소할 수 있게 대상을 먼저 기록한다.
 	ActiveLoreInteraction = RequestedInteraction;
-	UClass* ScreenClass = bFromCard ? LoreData->WidgetClass.Get() : ULMLoreInventoryWidget::StaticClass();
 	TStrongObjectPtr<UUserWidget> NewWidget(CreateWidget<UUserWidget>(this, ScreenClass));
 
 	// 생성 콜백에서 취소된 위젯도 같은 정리 경로에서 제거할 수 있게 보관한다.
@@ -552,6 +559,8 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 		if (!Detail->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())))
 			return false;
 	}
+	else if (!CastChecked<ULMLoreInventoryWidget>(NewWidget.Get())->InitializeInventory())
+		return false;
 
 	// 준비를 마친 위젯만 화면에 등록하고, 등록 중 취소되면 일시정지하지 않는다.
 	const auto IsSameLoreRequest = [&]() { return IsRequestValid() && NewWidget->IsInViewport(); };
