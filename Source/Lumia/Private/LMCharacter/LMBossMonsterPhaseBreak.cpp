@@ -14,7 +14,14 @@
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPlayer/LMPlayerController.h"
 #include "LMQTE/LMQTEComponent.h"
+#include "MovieScene.h"
 #include "TimerManager.h"
+
+namespace
+{
+	const FString BladeClashMarker(TEXT("BladeClash"));
+	const FName BladeClashGate(*BladeClashMarker);
+}
 
 // 첫 체력 소진 시 공격과 길찾기를 잠그고 실제 전투에 들어온 플레이어의 전환 연출을 준비한다.
 void ALMBossMonsterCharacter::BeginPhaseBreak()
@@ -99,10 +106,33 @@ void ALMBossMonsterCharacter::StartPhaseSequence()
 		EnterPhaseTwo();
 		return;
 	}
-	if (bInPhaseBreak)
-		PhaseSequencePlayer = StartedPlayer;
-	else
+	if (!bInPhaseBreak)
+	{
 		Camera->StopCameraEffect();
+		return;
+	}
+	PhaseSequencePlayer = StartedPlayer;
+
+	// 마커까지 실제 시퀀서 시계로 재생해 프레임 속도가 달라도 검이 닿은 자세에서 멈춘다.
+	const UMovieScene* Scene = PhaseSequence->GetMovieScene();
+	if (Scene && Scene->FindMarkedFrameByLabel(BladeClashMarker) != INDEX_NONE)
+	{
+		FMovieSceneSequencePlayToParams PlayToParams;
+		PlayToParams.bExclusive = false;
+		StartedPlayer->OnPause.AddUniqueDynamic(this, &ThisClass::HandleBladeClashPause);
+		StartedPlayer->PlayTo(FMovieSceneSequencePlaybackParams(BladeClashMarker, EUpdatePositionMethod::Play), PlayToParams);
+	}
+}
+
+// 한 번만 처리하고, 다른 연출이나 외부 일시정지를 검 대치 판정으로 받지 않는다.
+void ALMBossMonsterCharacter::HandleBladeClashPause()
+{
+	ULevelSequencePlayer* Player = PhaseSequencePlayer.Get();
+	if (!bInPhaseBreak || !IsValid(Player) || !PhaseCamera.IsValid() || PhaseCamera->GetActiveSequencePlayer() != Player) return;
+	const FFrameTime ClashTime = FMovieSceneSequencePlaybackParams(BladeClashMarker, EUpdatePositionMethod::Play).GetPlaybackPosition(Player);
+	if (Player->GetCurrentTime().Time.FloorToFrame() != ClashTime.FloorToFrame()) return;
+	Player->OnPause.RemoveDynamic(this, &ThisClass::HandleBladeClashPause);
+	OpenQTEGate(Player, BladeClashGate, BladeClashQTE.InputTag, FVector2D(0.5, 0.75));
 }
 
 // 각성의 OpenQTEGate처럼 현재 디렉터의 재생기만 멈추고 이벤트 키 하나를 접수한다.
@@ -120,7 +150,8 @@ void ALMBossMonsterCharacter::OpenQTEGate(ULevelSequencePlayer* SourcePlayer, FN
 	Input.InputTag = InputTag;
 	Input.ScreenPosition = ScreenPosition.ContainsNaN() ? FVector2D(0.5, 0.5) : ScreenPosition.ClampAxes(0.0, 1.0);
 	if (bWasWaiting) return;
-	SourcePlayer->Pause();
+	if (SourcePlayer->IsPlaying())
+		SourcePlayer->Pause();
 	ContinuePhaseSequence();
 }
 
@@ -132,11 +163,16 @@ void ALMBossMonsterCharacter::ContinuePhaseSequence()
 	{
 		const FLMBossPhaseInputResult& Input = PhaseInputs[ResolvedPhaseInputs];
 		FLMQTEConfig Prompt;
-		Prompt.InteractionTag = LMGameplayTags::QTE_Interaction_Press;
-		Prompt.InputTag = Input.InputTag;
+		if (Input.GateName == BladeClashGate)
+			Prompt = BladeClashQTE;
+		else
+		{
+			Prompt.InteractionTag = LMGameplayTags::QTE_Interaction_Press;
+			Prompt.InputTag = Input.InputTag;
+			Prompt.WidgetClass = PhasePressWidget;
+			Prompt.TimeLimit = PhaseInputSeconds;
+		}
 		Prompt.ScreenPosition = Input.ScreenPosition;
-		Prompt.WidgetClass = PhasePressWidget;
-		Prompt.TimeLimit = PhaseInputSeconds;
 
 		// 위젯 생성 도중 시퀀스가 중단돼도 방금 연 요청을 남기지 않는다.
 		ULMQTEComponent* QTE = PhaseQTE.Get();
@@ -213,6 +249,8 @@ void ALMBossMonsterCharacter::ClearPhasePrompt()
 	bPhaseSequenceFinished = false;
 	if (OwnedCamera)
 		OwnedCamera->OnSequenceEnded.RemoveDynamic(this, &ThisClass::HandlePhaseSequenceEnded);
+	if (IsValid(OwnedPlayer))
+		OwnedPlayer->OnPause.RemoveDynamic(this, &ThisClass::HandleBladeClashPause);
 	if (OwnedQTE)
 	{
 		OwnedQTE->OnQTEFinished.RemoveDynamic(this, &ThisClass::HandlePhasePrompt);

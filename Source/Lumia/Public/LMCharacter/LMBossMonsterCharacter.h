@@ -300,6 +300,10 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase", meta = (ClampMin = "0.01", Units = "s"))
 	float PhaseInputSeconds = 1.2f;
 
+	// 검이 맞닿은 시퀀서 마커에서 여는 연타 창의 게이지와 제한 시간이다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase")
+	FLMQTEConfig BladeClashQTE;
+
 	// 이번 보스가 요청한 입력 창만 취소하거나 결과를 받을 수 있도록 보관한다.
 	TWeakObjectPtr<ULMQTEComponent> PhaseQTE;
 	TWeakObjectPtr<ALMPlayerCameraManager> PhaseCamera;
@@ -318,6 +322,10 @@ private:
 
 	// 실제 전투의 보스와 플레이어를 시퀀스에 연결한 뒤 재생한다.
 	void StartPhaseSequence();
+
+	// 현재 전환 시퀀스가 두 검이 맞닿는 프레임에 도착했을 때 연타 창을 연다.
+	UFUNCTION()
+	void HandleBladeClashPause();
 
 	// 대기 중인 키를 차례로 열고, 시퀀스 재생까지 끝나면 2페이즈를 시작한다.
 	void ContinuePhaseSequence();

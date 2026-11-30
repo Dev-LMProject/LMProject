@@ -41,6 +41,14 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	CombatTeam = ELMCombatTeam::Enemy;
 	static ConstructorHelpers::FClassFinder<ULMQTEWidget> PressWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEPress"));
 	PhasePressWidget = PressWidget.Class;
+	// 검 대치는 점프와 같은 물리 키를 사용하고 공용 연타 위젯에 진행도를 표시한다.
+	static ConstructorHelpers::FClassFinder<ULMQTEWidget> MashWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEMash"));
+	BladeClashQTE.InteractionTag = LMGameplayTags::QTE_Interaction_Mash;
+	BladeClashQTE.MashKey = EKeys::SpaceBar;
+	BladeClashQTE.MashGainPerPress = 0.125f;
+	BladeClashQTE.MashDecayPerSecond = 0.08f;
+	BladeClashQTE.TimeLimit = 5.0f;
+	BladeClashQTE.WidgetClass = MashWidget.Class;
 	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
 	ParryRhythmWidget = RhythmWidget.Class;
 	ParryRhythmSequence = FSoftObjectPath(TEXT("/Game/_Sequence/LS_LM_BossParryQTE.LS_LM_BossParryQTE"));
