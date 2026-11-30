@@ -8,6 +8,7 @@ class AActor;
 class ULMInteractionHUDWidget;
 class ALMPlayerState;
 class APawn;
+class UTextBlock;
 
 // 기존 상호작용 목록을 유지하면서 선택 대상의 화면 표식도 표시한다.
 UCLASS(Abstract, Blueprintable)
@@ -18,6 +19,9 @@ class LUMIA_API ULMUserHUDWidget : public UUserWidget
 public:
     // Designer에서 InteractionHUD라는 이름으로 배치한 기존 자식 위젯을 반환한다.
     ULMInteractionHUDWidget* GetInteractionHUD() const;
+
+    // 기존 HUD의 안내 글자를 재사용하고 마지막 획득부터 표시 시간을 다시 센다.
+    void ShowLorePickupNotice(const FText& LoreTitle);
 
     // 표적점의 화면 위치와 고정 색상을 갱신하며 대상이 없으면 표식을 숨긴다.
     void UpdateFocusMarker(AActor* FocusTarget, bool bLocked = false);
@@ -38,6 +42,15 @@ protected:
     void UpdateSpecialGauge(bool bShowGauge, float ChargeRatio, bool bUnlocked, bool bFull, bool bCanPrepare);
 
 private:
+    // 획득 안내만 숨겨 기존 HUD와 게임 입력을 유지한다.
+    void HideLorePickupNotice();
+
+    // 디자이너는 기존 HUD에서 이 TextBlock의 위치·글꼴·색을 편집한다.
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UTextBlock> LorePickupText;
+
+    FTimerHandle LorePickupTimer;
+
     // 현재 플레이어 상태로 구독을 바꾸고 첫 표시값을 즉시 전달한다.
     void BindSpecialGauge();
 

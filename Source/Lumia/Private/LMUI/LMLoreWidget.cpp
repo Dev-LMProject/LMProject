@@ -36,6 +36,17 @@ bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLo
 	return true;
 }
 
+// 카드 인스턴스와 열기 연출을 유지하고 변경된 원본의 내용만 다시 채운다.
+bool ULMLoreWidget::UpdateLore(ULMLoreData* _LoreData)
+{
+	if (!IsValid(_LoreData) || !IsValid(LoreData) || !OnLoreClosed.IsBound() || bIsClosingLore)
+		return false;
+	if (LoreData == _LoreData) return true;
+	LoreData = _LoreData;
+	BuildMessages();
+	return true;
+}
+
 // 화면 제거로 인한 재진입 전에 닫기 완료 연결과 로어 원본을 해제한다.
 void ULMLoreWidget::ClearLore()
 {

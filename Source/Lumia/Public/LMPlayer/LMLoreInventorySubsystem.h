@@ -12,8 +12,8 @@ class LUMIA_API ULMLoreInventorySubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
-	// 같은 원본을 다시 읽어도 처음 획득한 위치를 유지한다.
-	void CollectLore(ULMLoreData* LoreData);
+	// 처음 등록한 원본만 true를 반환하여 중복 획득 안내를 막는다.
+	bool CollectLore(ULMLoreData* LoreData);
 
 	// 목록 화면이 획득 순서대로 로어를 표시할 수 있게 한다.
 	const TArray<TObjectPtr<ULMLoreData>>& GetCollectedLore() const { return CollectedLore; }
