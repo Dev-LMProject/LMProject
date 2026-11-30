@@ -9,7 +9,6 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "InputCoreTypes.h"
-#include "LMPlayer/LMPlayerController.h"
 #include "LMUI/LMLoreData.h"
 
 // 일시정지된 상태에서도 위젯이 키 포커스를 받을 수 있게 한다.
@@ -18,16 +17,17 @@ ULMLoreWidget::ULMLoreWidget(const FObjectInitializer& ObjectInitializer) : Supe
 	SetIsFocusable(true);
 }
 
-// 창을 표시하기 전에 필수 연결을 확인하고 로어 원본을 보관한다.
-bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData)
+// 창을 표시하기 전에 필수 연결을 확인하고 원본과 닫기 동작을 보관한다.
+bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed)
 {
 	// 필수 위젯이나 원본이 빠진 경우 빈 창을 표시한 채 일시정지하지 않는다.
-	if (!IsValid(_LoreData) || !IsValid(WidgetTree) || !IsValid(TitleText) || !IsValid(CloseButton) || !IsValid(MessageScroll) || !IsValid(MessageList) || !IsValid(PreviewSender) || !IsValid(PreviewMessage))
+	if (!IsValid(_LoreData) || !_OnLoreClosed.IsBound() || !IsValid(WidgetTree) || !IsValid(TitleText) || !IsValid(CloseButton) || !IsValid(MessageScroll) || !IsValid(MessageList) || !IsValid(PreviewSender) || !IsValid(PreviewMessage))
 	{
 		return false;
 	}
 
 	LoreData = _LoreData;
+	OnLoreClosed = MoveTemp(_OnLoreClosed);
 
 	// BP가 부모 이벤트를 호출하지 않아도 C++에서 닫기 연출의 종료를 받는다.
 	if (IsValid(Close) && !CloseDoneHandle.IsValid())
@@ -46,6 +46,7 @@ void ULMLoreWidget::ClearLore()
 	}
 
 	LoreData = nullptr;
+	OnLoreClosed.Unbind();
 	bIsClosingLore = false;
 }
 
@@ -100,7 +101,7 @@ void ULMLoreWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
-// 닫기 애니메이션이 끝나면 창을 제거하고 게임을 재개한다.
+// 닫기 애니메이션이 끝나면 이 창을 열었던 쪽으로 돌아간다.
 void ULMLoreWidget::OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnimation)
 {
 	// 열기 등 다른 애니메이션의 종료는 닫기 완료로 취급하지 않는다.
@@ -108,14 +109,12 @@ void ULMLoreWidget::OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnim
 		FinishLoreClose();
 }
 
-// 창을 소유한 컨트롤러에 즉시 제거와 입력 복원을 요청한다.
+// 닫기 콜백에서 위젯이 제거되어도 같은 요청을 두 번 전달하지 않는다.
 void ULMLoreWidget::FinishLoreClose()
 {
-	// 컨트롤러의 제거 콜백이 다시 들어와도 닫기 연출을 반복하지 않는다.
 	bIsClosingLore = false;
-	ALMPlayerController* LoreController = GetOwningPlayer<ALMPlayerController>();
-	if (IsValid(LoreController))
-		LoreController->CloseLoreWidget(this);
+	FSimpleDelegate Closed = MoveTemp(OnLoreClosed);
+	Closed.ExecuteIfBound();
 }
 
 // 자식 위젯에 포커스가 있어도 ESC를 닫기 요청으로 처리한다.

@@ -21,13 +21,13 @@ public:
 	// 일시정지 중에도 ESC를 받을 수 있도록 포커스를 허용한다.
 	ULMLoreWidget(const FObjectInitializer& ObjectInitializer);
 
-	// 필수 연결을 확인한 뒤 이번 창의 로어 원본과 닫기 완료 이벤트를 연결한다.
-	bool InitializeLore(ULMLoreData* _LoreData);
+	// 로어 원본과 닫기 연출이 끝나면 돌아갈 화면을 연결한다.
+	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed);
 
-	// 컨트롤러가 화면을 제거하기 전에 로어 참조를 해제한다.
+	// 화면을 제거하기 전에 로어 원본과 닫기 동작의 연결을 해제한다.
 	void ClearLore();
 
-	// 현재 컨트롤러에 이 창의 닫기를 요청한다.
+	// 닫기 연출을 마친 뒤 이 창을 연 화면에 알린다.
 	UFUNCTION(BlueprintCallable, Category = "LM|Lore")
 	void RequestClose();
 
@@ -35,7 +35,7 @@ protected:
 	// 디자이너의 텍스트 스타일을 사용해 대화 목록을 구성한다.
 	virtual void NativeConstruct() override;
 
-	// 외부에서 화면을 제거한 경우에도 컨트롤러가 입력과 정지를 복원하게 한다.
+	// 외부에서 화면을 제거한 경우에도 닫기 완료를 전달한다.
 	virtual void NativeDestruct() override;
 
 	// 스크롤이나 버튼에 포커스가 있어도 ESC로 창을 닫는다.
@@ -78,6 +78,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<ULMLoreData> LoreData;
 
+	FSimpleDelegate OnLoreClosed;
+
 	// 닫기 연출 중 반복 입력으로 재생과 정리가 중복되지 않게 한다.
 	bool bIsClosingLore = false;
 
@@ -90,6 +92,6 @@ private:
 	// 닫기 애니메이션의 종료만 골라 창을 닫는다.
 	void OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnimation);
 
-	// 현재 화면을 컨트롤러에 즉시 정리하도록 요청한다.
+	// 이 창을 열었던 쪽에 닫기 완료를 한 번 전달한다.
 	void FinishLoreClose();
 };

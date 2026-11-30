@@ -7,11 +7,10 @@
 
 class UBoxComponent;
 class ULMInteractionComponent;
-class ALMLeafScanner;
+class ALMDNAScanner;
 class ALMTerrariumStory;
-class AStaticMeshActor;
 
-// 콘솔 BP가 배관 상태에 맞는 문구를 고른다.
+// 기존 BP 열거값을 유지하고 DNA 복원·전력 상태에 맞는 문구를 고른다.
 UENUM(BlueprintType)
 enum class ELMTerrariumPanel : uint8 { BrokenFilter, NoReturnPressure, Ready, Confirmed, Complete };
 
@@ -24,7 +23,7 @@ public:
 	// 기존 E 상호작용을 받을 콘솔 감지 영역을 만든다.
 	ALMTerrariumPuzzle();
 
-	// 연결된 밸브 하나를 전환하고 손잡이에 적용할 방향을 돌려준다.
+	// 이전 밸브 BP의 호출을 보존하되 폐기한 퍼즐 입력은 받지 않는다.
 	UFUNCTION(BlueprintCallable, Category="Terrarium", meta=(DefaultToSelf="Valve"))
 	bool TryTurnValve(AActor* Valve, bool& bTurned);
 
@@ -32,14 +31,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Terrarium")
 	void PressPlate(AActor* Plate);
 
-	// 정상 순환이 잡힌 콘솔에서 불빛 순서를 재생한다.
+	// DNA 샘플을 받은 뒤 콘솔에서 불빛 순서를 재생한다.
 	virtual bool Interact_Implementation(AActor* Interactor) override;
 
 protected:
-	// 같은 방의 두 밸브를 연결하고 초기 계기 표시를 맞춘다.
+	// 같은 방의 스캐너·스토리·감압판을 연결한다.
 	virtual void BeginPlay() override;
+	// 방을 떠날 때 이벤트와 불빛 타이머를 해제한다.
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-	// 배관 판정에 해당하는 계기 문구를 콘솔 BP에 표시한다.
+	// DNA 복원과 전력 상태의 문구를 콘솔 BP에 표시한다.
 	UFUNCTION(BlueprintImplementableEvent, Category="Terrarium")
 	void ShowPanel(ELMTerrariumPanel Panel);
 
@@ -50,20 +51,14 @@ protected:
 private:
 	enum class EPlatePhase : uint8 { Ready, Showing, Input, Done };
 
-	// 검사 결과에 따라 기존 콘솔과 시료함을 활성화한다.
+	// 샘플을 수령한 뒤에만 감압판 콘솔을 활성화한다.
 	void EnableConsole();
 
 	// 타이머가 순서대로 한 판씩 점등하고 마지막 소등 뒤 입력을 연다.
 	void PlayNextLight();
 
-	// 밸브 옆 수면에 현재 높이와 새 목표를 넘겨 방향 전환을 이어 간다.
-	void ChangeWater(int32 WaterIndex, bool bFilling) const;
-
-	UPROPERTY(EditInstanceOnly, Category="Terrarium", meta=(ToolTip="Water meshes in filter-valve, return-valve order"))
-	TArray<TObjectPtr<AStaticMeshActor>> ValveWater;
-
 	UPROPERTY(EditInstanceOnly, Category="Terrarium")
-	TObjectPtr<ALMLeafScanner> LeafScanner;
+	TObjectPtr<ALMDNAScanner> DNAScanner;
 
 	UPROPERTY(EditInstanceOnly, Category="Terrarium")
 	TObjectPtr<ALMTerrariumStory> Story;
@@ -79,15 +74,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Interaction")
 	TObjectPtr<UBoxComponent> UseZone;
 
-	UPROPERTY(EditInstanceOnly, Category="Terrarium", meta=(MustImplement="/Script/Lumia.LMInteractable"))
-	TObjectPtr<AActor> FilterValve;
-
-	UPROPERTY(EditInstanceOnly, Category="Terrarium", meta=(MustImplement="/Script/Lumia.LMInteractable"))
-	TObjectPtr<AActor> ReturnValve;
-
 	UPROPERTY(VisibleAnywhere, Category="Interaction")
 	TObjectPtr<ULMInteractionComponent> Interaction;
 
-	bool bUseSpareFilter = false;
-	bool bUseReturnPipe = false;
 };

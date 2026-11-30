@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "LMInterface/LMInteractable.h"
-#include "LMLeafScanner.generated.h"
+#include "LMDNAScanner.generated.h"
 
 class UBoxComponent;
 class ULMInteractionComponent;
@@ -11,9 +11,10 @@ class UStaticMeshComponent;
 class UTextRenderComponent;
 class ALMPlayerController;
 class SWidget;
+struct FLMDNALinkState;
 
 UCLASS()
-class LUMIA_API ALMLeafScanner : public AActor, public ILMInteractable
+class LUMIA_API ALMDNAScanner : public AActor, public ILMInteractable
 {
 	GENERATED_BODY()
 
@@ -21,32 +22,34 @@ public:
 	FSimpleMulticastDelegate OnSpecimenVerified;
 
 	// 검사대 전체가 기존 E를 받는다.
-	ALMLeafScanner();
+	ALMDNAScanner();
 
-	// 정상 순환 뒤 기존 잎맥에 빛을 보내고 검사를 연다.
+	// 준비된 DNA 경로에 신호를 보내고 복원 입력을 연다.
 	void StartScan();
 
-	// 모든 잎끝에 실제로 빛이 도달했는지 반환한다.
+	// 모든 DNA 확인 지점에 신호가 도달했는지 반환한다.
 	bool IsSolved() const { return bSolved; }
 
-	// 끊어진 가지를 마우스로 이을 수 있는 화면을 연다.
+	// DNA 서열 네 쌍을 연결하는 복원 화면을 연다.
 	virtual bool Interact_Implementation(AActor* Interactor) override;
+	// 복원 후 같은 검사대의 E 입력을 샘플 수령으로 넘긴다.
+	virtual ELMInteractionRequestHandling HandleInteractionRequest_Implementation(AActor* RequestActor) override;
 
 protected:
-	// BP에서 잎맥과 연결 부품을 찾는다.
+	// BP에서 DNA 경로를 찾고 밸브 없이 검사대를 준비한다.
 	virtual void BeginPlay() override;
 
 	// 검사대가 사라지면 자신이 연 화면과 입력 상태를 정리한다.
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	// 열린 가지 잇기 화면을 닫고 이전 입력을 돌려준다.
+	// DNA 복원 화면을 닫고 이전 입력을 돌려준다.
 	void CloseView();
 
-	// 드래그가 성공하면 실제 끊어진 가지를 복원하고 빛을 보낸다.
-	void JoinBranch();
+	// 네 쌍을 모두 복원했을 때 월드 신호와 샘플 배출로 이어 준다.
+	void FinishLinks();
 
-	// 연결된 실제 가지를 따라 끝까지 빛을 보낸다.
+	// 연결된 실제 DNA 경로를 따라 신호를 보낸다.
 	void SendPulse();
 
 	// 빛이 끝까지 흐른 뒤 계기와 상호작용을 갱신한다.
@@ -61,6 +64,11 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Scan", meta=(ClampMin="1"))
 	float PulseSpeed = 110.f;
 
+	// 세 글자 서열 네 개는 서로 달라야 하며 A/T/C/G만 사용한다.
+	UPROPERTY(EditDefaultsOnly, EditFixedSize, Category="DNA Puzzle", meta=(DisplayName="DNA Sequences"))
+	TArray<FString> PairCodes = {TEXT("ATG"), TEXT("CCA"), TEXT("GTC"), TEXT("TAC")};
+
+	TSharedPtr<FLMDNALinkState> LinkState;
 	TArray<UStaticMeshComponent*> Veins;
 	TArray<UStaticMeshComponent*> Tips;
 	TSharedPtr<SWidget> Screen;

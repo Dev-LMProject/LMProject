@@ -1,4 +1,4 @@
-#include "LMPuzzle/LMLeafScanner.h"
+#include "LMPuzzle/LMDNAScanner.h"
 
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -9,7 +9,8 @@
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/Pawn.h"
 #include "LMPlayer/LMPlayerController.h"
-#include "LMPuzzle/LMLeafLinkView.h"
+#include "LMPuzzle/LMDNALinkView.h"
+#include "LMPuzzle/LMTerrariumStory.h"
 #include "LMQTE/LMQTEComponent.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
@@ -17,7 +18,7 @@
 #include "Widgets/Layout/SScaleBox.h"
 
 // 검사대의 어느 쪽에서든 같은 E 상호작용을 제공한다.
-ALMLeafScanner::ALMLeafScanner()
+ALMDNAScanner::ALMDNAScanner()
 {
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stand")));
 	UseZone = CreateDefaultSubobject<UBoxComponent>(TEXT("UseZone"));
@@ -25,13 +26,19 @@ ALMLeafScanner::ALMLeafScanner()
 	UseZone->SetRelativeLocation(FVector(110, 0, 90));
 	UseZone->SetBoxExtent(FVector(105, 195, 115));
 	Interaction = CreateDefaultSubobject<ULMInteractionComponent>(TEXT("Interaction"));
-	Interaction->InteractionName = NSLOCTEXT("LMTerrarium", "OpenLeafView", "잎 검사대 열기");
+	Interaction->InteractionName = NSLOCTEXT("LMTerrarium", "OpenDNAView", "DNA 복원 검사대");
 }
 
 // BP에서 표시한 채널과 단자를 각 검사대 내부에서 한 번만 수집한다.
-void ALMLeafScanner::BeginPlay()
+void ALMDNAScanner::BeginPlay()
 {
 	Super::BeginPlay();
+	LinkState = MakeShared<FLMDNALinkState>();
+	if (!LinkState->Initialize(PairCodes))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: DNA Sequences must contain four unique three-letter A/T/C/G codes."), *GetPathName());
+		return;
+	}
 	Interaction->SetDetectionCollision(UseZone);
 	Interaction->SetInteractionTags({});
 	TArray<UStaticMeshComponent*> Meshes;
@@ -45,15 +52,16 @@ void ALMLeafScanner::BeginPlay()
 	Link = FindComponentByTag<UStaticMeshComponent>(TEXT("JoinedBranch"));
 	Readout = FindComponentByTag<UTextRenderComponent>(TEXT("Readout"));
 	if (Link) Link->SetVisibility(false);
+	StartScan();
 }
 
-// 정상 순환이 잡히면 끊긴 표본을 먼저 보여 준다.
-void ALMLeafScanner::StartScan()
+// 부품이 준비된 검사대는 다른 설비의 시작 순서에 의존하지 않는다.
+void ALMDNAScanner::StartScan()
 {
 	if (bReady) return;
 	if (!Link || !Inlet || !Readout || Tips.Num() != 3 || Veins.IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: missing leaf link, channels or terminals."), *GetPathName());
+		UE_LOG(LogTemp, Warning, TEXT("%s: missing DNA link, channels or terminals."), *GetPathName());
 		return;
 	}
 	bReady = true;
@@ -61,8 +69,21 @@ void ALMLeafScanner::StartScan()
 	SendPulse();
 }
 
+// 복원 입력과 샘플 수령이 같은 감지 영역에서 중복되지 않게 구분한다.
+ELMInteractionRequestHandling ALMDNAScanner::HandleInteractionRequest_Implementation(AActor* RequestActor)
+{
+	if (!bSolved) return ELMInteractionRequestHandling::PassThrough;
+	const APawn* Body = Cast<APawn>(RequestActor);
+	ALMTerrariumStory* RoomStory = Cast<ALMTerrariumStory>(GetOwner());
+	if (!Body || !Body->IsPlayerControlled() || !IsValid(RoomStory))
+	{
+		return ELMInteractionRequestHandling::Rejected;
+	}
+	return RoomStory->RequestArchiveAccess(this);
+}
+
 // 기존 E로 내 캐릭터의 검사 화면 하나만 열고, 화면에서만 마우스를 받는다.
-bool ALMLeafScanner::Interact_Implementation(AActor* Interactor)
+bool ALMDNAScanner::Interact_Implementation(AActor* Interactor)
 {
 	const APawn* Body = Cast<APawn>(Interactor);
 	ALMPlayerController* Player = Body ? Cast<ALMPlayerController>(Body->GetController()) : nullptr;
@@ -74,15 +95,17 @@ bool ALMLeafScanner::Interact_Implementation(AActor* Interactor)
 	bPreviousCursor = Player->bShowMouseCursor;
 	Player->FlushPressedKeys();
 
-	// 도면은 이 방의 BP에서 읽고, 해상도에 맞춰 표시와 포인터 좌표를 함께 확대한다.
-	const TArray<UActorComponent*> Outline = GetComponentsByTag(UStaticMeshComponent::StaticClass(), TEXT("LeafOutline"));
-	auto Board = SNew(SLMLeafLinkView, GetActorTransform(), Veins, Link, Outline)
-		.OnJoined(FSimpleDelegate::CreateUObject(this, &ALMLeafScanner::JoinBranch))
-		.OnClosed(FSimpleDelegate::CreateUObject(this, &ALMLeafScanner::CloseView));
+	// 진행은 검사대가 보관하므로 Esc로 닫고 다시 열어도 맞춘 쌍이 남는다.
+	auto Board = SNew(SLMDNALinkView)
+		.LinkState(LinkState)
+		.OnCompleted(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::FinishLinks))
+		.OnClosed(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::CloseView));
 	Screen = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .78f)).Padding(10)
+		// 바깥 음영을 눌러도 Esc 입력은 열린 퍼즐이 받는다.
+		.OnMouseButtonDown_Lambda([Board](const FGeometry&, const FPointerEvent&) { return FReply::Handled().SetUserFocus(Board); })
 		[
 			SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly).HAlign(HAlign_Center).VAlign(VAlign_Center)
-			[SNew(SBox).WidthOverride(640).HeightOverride(450)[Board]]
+			[SNew(SBox).WidthOverride(960).HeightOverride(640)[Board]]
 		];
 	Viewport->AddViewportWidgetContent(Screen.ToSharedRef(), 20);
 	FInputModeUIOnly Mode;
@@ -94,7 +117,7 @@ bool ALMLeafScanner::Interact_Implementation(AActor* Interactor)
 }
 
 // 이 검사대가 소유한 일시정지와 커서만 되돌린다.
-void ALMLeafScanner::CloseView()
+void ALMDNAScanner::CloseView()
 {
 	if (!Screen) return;
 	if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
@@ -108,12 +131,15 @@ void ALMLeafScanner::CloseView()
 	}
 	Viewer.Reset();
 	Interaction->SetIsBusy(false);
+	// 중간에 닫아도 실물 검사대와 화면의 진행 수가 일치해야 한다.
+	if (IsValid(Readout) && LinkState.IsValid() && !LinkState->IsComplete())
+		Readout->SetText(FText::Format(NSLOCTEXT("LMTerrarium", "DNAGap", "DNA 연결 {0}/4 · E로 복원 시작"), FText::AsNumber(LinkState->GetCount())));
 }
 
-// 가지를 잇는 순간 도면을 닫고 월드의 동일한 연결부로 빛을 흘린다.
-void ALMLeafScanner::JoinBranch()
+// 네 쌍의 복원을 마친 화면만 닫고 월드의 DNA 신호를 재생한다.
+void ALMDNAScanner::FinishLinks()
 {
-	if (!Screen || bSolved) return;
+	if (!Screen || bSolved || !LinkState.IsValid() || !LinkState->IsComplete()) return;
 	CloseView();
 	GetWorldTimerManager().ClearTimer(PulseTimer);
 	Link->SetVisibility(true);
@@ -121,14 +147,15 @@ void ALMLeafScanner::JoinBranch()
 }
 
 // 맵을 떠나면 열린 검사 화면도 함께 제거한다.
-void ALMLeafScanner::EndPlay(const EEndPlayReason::Type Reason)
+void ALMDNAScanner::EndPlay(const EEndPlayReason::Type Reason)
 {
 	CloseView();
+	GetWorldTimerManager().ClearTimer(PulseTimer);
 	Super::EndPlay(Reason);
 }
 
 // 실제 메시 양끝이 맞닿은 곳만 통과한다. 같은 도달 시간이 판정과 빛의 진행을 함께 결정한다.
-void ALMLeafScanner::SendPulse()
+void ALMDNAScanner::SendPulse()
 {
 	if (!bReady || bSolved || GetWorldTimerManager().IsTimerActive(PulseTimer)) return;
 	struct FChannel { UStaticMeshComponent* Mesh; FVector From; FVector To; float Seconds; float Arrival; };
@@ -145,7 +172,7 @@ void ALMLeafScanner::SendPulse()
 	};
 	for (UStaticMeshComponent* Vein : Veins) AddChannel(Vein);
 	if (Link->IsVisible()) AddChannel(Link);
-	// 나뉜 가지와 다시 만나는 가지에도 가장 먼저 도달하는 펄스를 선택한다.
+	// 실제 연결된 경로에만 신호를 전달하여 장식 가닥으로 우회하지 않는다.
 	for (int32 Pass = 0; Pass < Channels.Num(); ++Pass)
 	{
 		bool bChanged = false;
@@ -183,19 +210,19 @@ void ALMLeafScanner::SendPulse()
 		Tip->SetCustomPrimitiveDataVector2(0, FVector2D(bLit ? Now + First : 0.f, .12f));
 		LitTips += bLit ? 1 : 0;
 	}
-	Readout->SetText(FText::FromString(TEXT("빛이 잎을 따라가는 중…")));
-	GetWorldTimerManager().SetTimer(PulseTimer, this, &ALMLeafScanner::FinishPulse, Last + .2f, false);
+	Readout->SetText(NSLOCTEXT("LMTerrarium", "DNAScan", "유전 정보 연결 확인 중…"));
+	GetWorldTimerManager().SetTimer(PulseTimer, this, &ALMDNAScanner::FinishPulse, Last + .2f, false);
 }
 
-// 세 단자에 모두 신호가 도착한 판정만 기동 콘솔에 남긴다.
-void ALMLeafScanner::FinishPulse()
+// 네 쌍의 복원 결과를 기동 콘솔과 샘플 수령에 전달한다.
+void ALMDNAScanner::FinishPulse()
 {
-	bSolved = Link->IsVisible() && LitTips == Tips.Num();
-	Readout->SetText(bSolved ? NSLOCTEXT("LMTerrarium", "SampleMatch", "B-07 시료 확인 · 점검 콘솔로")
-		: FText::Format(NSLOCTEXT("LMTerrarium", "LeafGap", "잎끝 {0}/3 · E로 잎 연결"), FText::AsNumber(LitTips)));
+	// 정답은 네 쌍의 연결로 결정하며 월드 메시의 배치는 연출에만 사용한다.
+	bSolved = LinkState.IsValid() && LinkState->IsComplete();
+	Readout->SetText(bSolved ? NSLOCTEXT("LMTerrarium", "DNAReady", "B-07 복원 완료 · E로 샘플 수령") : FText::Format(NSLOCTEXT("LMTerrarium", "DNAGap", "DNA 연결 {0}/4 · E로 복원 시작"), FText::AsNumber(LinkState->GetCount())));
 	if (bSolved)
 	{
-		Interaction->SetInteractionTags({});
+		Interaction->InteractionName = NSLOCTEXT("LMTerrarium", "TakeDNA", "DNA 샘플 수령");
 		OnSpecimenVerified.Broadcast();
 	}
 	else
