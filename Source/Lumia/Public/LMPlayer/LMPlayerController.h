@@ -12,6 +12,7 @@ class ULMQTEComponent;
 class ULMCombatEffectData;
 class USkeletalMeshComponent;
 struct FStreamableHandle;
+struct FLMBossCombatFeedback;
 struct FLMDamageResult;
 class UUserWidget;
 class ULMInputConfig;
@@ -49,8 +50,8 @@ public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
 
-	// 미들 주먹의 기존 타격창에서 지정 손 소켓에 단발 효과를 붙인다.
-	void PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket);
+	// 타격창의 시작 소켓에서 보스 BP 연출 또는 지정된 공용 공격 효과를 재생한다.
+	void PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket, const FLMBossCombatFeedback* BossFeedback = nullptr, bool bPlayCommonEffect = true);
 	// 플레이어 카메라 매니저 클래스를 지정한다.
 	ALMPlayerController();
 

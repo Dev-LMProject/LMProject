@@ -239,11 +239,14 @@ void ULMAbilityTaskWeaponHitTrace::HandleHitWindowEvent(FGameplayTag EventTag, c
             Window.bOpen = true;
             Window.bPendingLastPose = false;
             ++TraceRevision;
-            // 기존 타격창을 재사용하므로 물기와 플레이어 공격에는 별도 효과를 추가하지 않는다.
-            if (Window.AttackData.IsValid() && Window.AttackData->bPlayStrikeEffect)
+            // 연속 공격도 각 타격창이 실제로 쓰는 공격 데이터와 첫 소켓을 따른다.
+            const ALMBossMonsterCharacter* StrikeBoss = Cast<ALMBossMonsterCharacter>(AttackerCharacter.Get());
+            const FLMBossCombatFeedback* BossFeedback = StrikeBoss ? StrikeBoss->AttackFeedback.Find(Window.AttackData.Get()) : nullptr;
+            if (Window.AttackData.IsValid() && (BossFeedback || Window.AttackData->bPlayStrikeEffect))
             {
+                const FName StrikeSocket = BossFeedback && !Window.SocketPairs.IsEmpty() ? Window.SocketPairs[0].Sockets.StartSocket : Window.AttackData->TraceStartSocket;
                 if (ALMPlayerController* EffectPlayer = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
-                    EffectPlayer->PlayMonsterStrike(Window.SocketMesh.Get(), Window.AttackData->TraceStartSocket);
+                    EffectPlayer->PlayMonsterStrike(Window.SocketMesh.Get(), StrikeSocket, BossFeedback, Window.AttackData->bPlayStrikeEffect);
             }
         }
         else if (EventTag == LMGameplayTags::Event_Combat_HitWindow_End && Window.bOpen)
