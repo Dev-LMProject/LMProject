@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 
 #include "Engine/LocalPlayer.h"
+#include "Engine/GameInstance.h"
 #include "Components/InputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -22,6 +23,7 @@
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMPlayer/LMPlayerState.h"
 #include "LMPlayer/LMInputConfig.h"
+#include "LMPlayer/LMLoreInventorySubsystem.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Abilities/GameplayAbility.h"
 #include "LMCharacter/LMBaseCharacter.h"
@@ -488,9 +490,17 @@ bool ALMPlayerController::OpenLoreWidget(ULMInteractionComponent* LoreInteractio
 		return false;
 	}
 
+	ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
+	if (!Inventory) return false;
+
 	// 위젯 생성이나 일시정지 콜백에서 재진입한 요청을 구분한다.
 	TGuardValue<bool> ChangingGuard(bIsChangingLoreWidget, true);
-	if (TryOpenLoreWidget(LoreInteraction, LoreData)) return true;
+	if (TryOpenLoreWidget(LoreInteraction, LoreData))
+	{
+		// 카드의 열림 이벤트가 액터를 제거하더라도 열람에 성공한 원본은 남긴다.
+		Inventory->CollectLore(LoreData);
+		return true;
+	}
 
 	// 열기 도중 취소되거나 실패하면 변경한 상태를 한 번만 복원한다.
 	ClearLoreWidget();
