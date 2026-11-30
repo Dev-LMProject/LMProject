@@ -331,11 +331,30 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
         return R;
     }
 
-	// 사전 처리를 통과한 로어 대상은 일반 Interact 대신 대화 창을 연다.
+	// 수집형 카드는 본문을 열지 않고 보관하며 기존 기록 장치는 직접 읽기를 유지한다.
 	if (IsValid(LoreData))
 	{
 		APawn* RequestPawn = Cast<APawn>(RequestActor);
 		ALMPlayerController* OpeningController = IsValid(RequestPawn) ? Cast<ALMPlayerController>(RequestPawn->GetController()) : nullptr;
+		// 기존 맵의 Tags 재정의가 있어도 읽기 장치 BP의 기본 표식을 유지한다.
+		const AActor* LoreDefaults = TargetActor->GetClass()->GetDefaultObject<AActor>();
+		const bool bReadInPlace = TargetActor->ActorHasTag(TEXT("LM.LoreReader")) || (LoreDefaults && LoreDefaults->ActorHasTag(TEXT("LM.LoreReader")));
+		if (!bReadInPlace)
+		{
+			if (!IsValid(OpeningController) || !OpeningController->CollectLoreCard(LoreData))
+			{
+				R.bCanInteraction = false;
+				R.Failure = EInteractionFailure::ExecutionFailed;
+				return R;
+			}
+
+			// 획득 중 액터를 파괴하지 않아 요청자의 후속 처리에서 참조를 유지한다.
+			TargetActor->SetActorHiddenInGame(true);
+			TargetActor->SetActorEnableCollision(false);
+			if (IsValid(this) && !bIsEndingPlay && !IsBeingDestroyed())
+				SetInteractionTags({});
+			return R;
+		}
 		// 열기 도중 카드가 제거되어도 닫을 수 있게 하되, 기존 창의 참조는 유지한다.
 		const bool bAddedLoreLink = !LoreController.IsValid() && IsValid(OpeningController);
 		if (bAddedLoreLink)
