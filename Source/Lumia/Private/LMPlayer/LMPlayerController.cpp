@@ -535,7 +535,7 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	};
 
 	// 준비를 마친 위젯만 화면에 등록하고, 등록 중 취소되면 일시정지하지 않는다.
-	if (!NewWidget->InitializeLore(RequestedData.Get()) || !NewWidget->AddToPlayerScreen(10) || !IsSameLoreRequest())
+	if (!NewWidget->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())) || !NewWidget->AddToPlayerScreen(10) || !IsSameLoreRequest())
 	{
 		return false;
 	}
