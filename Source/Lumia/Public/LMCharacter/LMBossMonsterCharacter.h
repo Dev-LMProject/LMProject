@@ -5,9 +5,11 @@
 #include "LMCharacter/LMBaseCharacter.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "LMQTE/LMQTETypes.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMBossMonsterCharacter.generated.h"
 
 struct FLMBossAttackPattern;
+struct FStreamableHandle;
 class UAbilitySystemComponent;
 class ALMPlayerCameraManager;
 class ALMPlayerCharacter;
@@ -212,6 +214,9 @@ private:
 	// 세 번째 패링에서 플레이어 입력과 선택한 시퀀스를 함께 연다.
 	bool StartParryRhythm(ALMPlayerCharacter* ParryingPlayer);
 
+	// 시퀀스가 준비되면 세 번째 패링을 이어가고 입력을 열 수 없으면 그로기를 복구한다.
+	void ContinueThirdParry(TWeakObjectPtr<ALMPlayerCharacter> ParryingPlayer);
+
 	// 이번 보스가 소유한 입력과 시퀀스만 닫고 다음 세 번의 패링을 준비한다.
 	void ClearParryRhythm();
 
@@ -225,7 +230,7 @@ private:
 
 	// 시퀀스가 비어 있으면 같은 악보를 화면에서 독립 재생한다.
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
-	TObjectPtr<ULevelSequence> ParryRhythmSequence;
+	TSoftObjectPtr<ULevelSequence> ParryRhythmSequence;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
 	TSubclassOf<ULMRuntimeRhythmWidget> ParryRhythmWidget;
@@ -243,6 +248,7 @@ private:
 	UPROPERTY(VisibleInstanceOnly, Transient, Category = "LM|Boss|Parry Rhythm")
 	int32 ParryRhythmRequestId = INDEX_NONE;
 
+	TSharedPtr<FStreamableHandle> ParrySequenceLoad;
 	TWeakObjectPtr<ULMQTEComponent> ParryRhythmQTE;
 	TWeakObjectPtr<ALMPlayerCameraManager> ParryRhythmCamera;
 	TWeakObjectPtr<ULevelSequencePlayer> ParryRhythmSequencePlayer;

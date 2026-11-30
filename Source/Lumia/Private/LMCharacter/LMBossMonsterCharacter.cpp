@@ -6,8 +6,9 @@
 #include "Animation/AnimStateMachineTypes.h"
 #include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "LevelSequence.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAttackAbility.h"
@@ -42,9 +43,12 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	PhasePressWidget = PressWidget.Class;
 	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
 	ParryRhythmWidget = RhythmWidget.Class;
-	// 세 번째 패링에서 실제 플레이어와 보스를 일곱 타의 시퀀스에 바인딩한다.
-	static ConstructorHelpers::FObjectFinder<ULevelSequence> ParrySequenceAsset(TEXT("/Game/_Sequence/LS_LM_BossParryQTE.LS_LM_BossParryQTE"));
-	ParryRhythmSequence = ParrySequenceAsset.Object;
+	ParryRhythmSequence = FSoftObjectPath(TEXT("/Game/_Sequence/LS_LM_BossParryQTE.LS_LM_BossParryQTE"));
+#if WITH_EDITOR
+	// 코드에서 지정한 기본 시퀀스도 쿠커가 수집할 수 있도록 경로만 등록한다.
+	if (HasAnyFlags(RF_ClassDefaultObject))
+		ParryRhythmSequence.ToSoftObjectPath().PostLoadPath(nullptr);
+#endif
 	static ConstructorHelpers::FObjectFinder<ULMAttackData> RhythmAttackData(TEXT("/Game/LMCharacter/LMPlayer/Data/LMAttackData/DA_LM_PlayerParryRhythmHit.DA_LM_PlayerParryRhythmHit"));
 	ParryRhythmAttackData = RhythmAttackData.Object;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
@@ -71,8 +75,12 @@ void ALMBossMonsterCharacter::BeginPlay()
 	DamageHandle = BossAttributes->OnDamageApplied.AddUObject(this, &ALMBossMonsterCharacter::OnBossDamaged);
 	AttackSet->GiveAbilities(BossASC.Get(), this, GrantedAttacks);
 	bCombatReady = !GrantedAttacks.Handles.IsEmpty();
-	if (bCombatReady)
-		OnCombatReady();
+	if (!bCombatReady) return;
+
+	// 보스가 있는 월드에서만 미리 읽고, 전투가 끝날 때까지 핸들로 시퀀스를 보관한다.
+	if (!ParryRhythmSequence.IsNull())
+		ParrySequenceLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(ParryRhythmSequence.ToSoftObjectPath());
+	OnCombatReady();
 }
 
 // 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.
@@ -161,11 +169,16 @@ void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 	if (!bParryGroggy) return;
 	if (!bInPhaseTwo && EncounterPlayer.Get() == ParryingPlayer && ++ParryCount == 3)
 	{
-		if (StartParryRhythm(ParryingPlayer)) return;
-		if (!bParryGroggy || !bCombatReady || bInPhaseBreak || bInPhaseTwo) return;
-		// 입력 창을 열 수 없어도 기본 3초를 주고 다음 패링에서 리듬을 다시 시도한다.
-		ParryCount = 2;
-		HoldParryRhythmGroggy(0);
+		const TWeakObjectPtr<ALMPlayerCharacter> RhythmPlayer(ParryingPlayer);
+		// 로딩 중에 이미 세 번째 패링을 했으면 같은 플레이어의 입력을 완료 시점에 한 번만 연다.
+		if (ParrySequenceLoad && ParrySequenceLoad->IsLoadingInProgress())
+		{
+			const FStreamableDelegate ResumeParry = FStreamableDelegate::CreateUObject(this, &ThisClass::ContinueThirdParry, RhythmPlayer);
+			ParrySequenceLoad->BindCompleteDelegate(ResumeParry);
+			ParrySequenceLoad->BindCancelDelegate(ResumeParry);
+			return;
+		}
+		ContinueThirdParry(RhythmPlayer);
 		return;
 	}
 	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
@@ -302,6 +315,10 @@ void ALMBossMonsterCharacter::StopMelee(int64 _Run)
 void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
+	// 맵을 떠나면 대기 중인 패링 콜백과 이 보스가 보관한 시퀀스를 함께 해제한다.
+	if (ParrySequenceLoad)
+		ParrySequenceLoad->CancelHandle();
+	ParrySequenceLoad.Reset();
 	bInPhaseBreak = false;
 	ClearParryRhythm();
 	ClearPhasePrompt();
