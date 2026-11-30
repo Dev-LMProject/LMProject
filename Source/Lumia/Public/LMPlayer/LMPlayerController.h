@@ -4,13 +4,16 @@
 #include "Engine/AssetManagerTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
+#include "InputCoreTypes.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMPlayerController.generated.h"
 
 class ULMQTEComponent;
 class ULMCombatEffectData;
-class USkeletalMeshComponent;
+class ULMAttackData;
 struct FStreamableHandle;
+struct FLMBossCombatFeedback;
+struct FGameplayCueParameters;
 struct FLMDamageResult;
 class UUserWidget;
 class ULMInputConfig;
@@ -48,8 +51,8 @@ public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
 
-	// 미들 주먹의 기존 타격창에서 지정 손 소켓에 단발 효과를 붙인다.
-	void PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket);
+	// Cue가 지정한 시점에 공격 소켓에서 이펙트나 소리 한 가지만 재생한다.
+	void PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters);
 	// 플레이어 카메라 매니저 클래스를 지정한다.
 	ALMPlayerController();
 
@@ -63,6 +66,9 @@ public:
 	// 실제 입력 매핑에 연결된 키 이름을 안내에 사용한다.
 	UFUNCTION(BlueprintPure, Category = "LM|QTE")
 	FText GetQTEInputText(FGameplayTag InputTag) const;
+
+	// 현재 입력 설정에서 한 행동에 연결된 키를 표시 순서대로 반환한다.
+	TArray<FKey> GetQTEInputKeys(FGameplayTag InputTag) const;
 
 	// 다른 조작 화면과 충돌 없이 QTE를 시작할 수 있는지 확인한다.
 	bool CanStartQTE() const;

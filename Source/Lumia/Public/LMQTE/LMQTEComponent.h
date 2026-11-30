@@ -40,8 +40,11 @@ public:
     UFUNCTION(BlueprintCallable, Category = "LM|QTE|Rhythm")
     bool StartRhythmQTE(AActor* _RequestOwner, TSubclassOf<ULMRuntimeRhythmWidget> WidgetClass, const FLMRhythmQTESettings& Settings, ULevelSequencePlayer* SequencePlayer, int32& NewRequestId);
 
-    // 물리 키의 새 누름만 판정하고 일반 입력으로 넘길 수 있는지를 컨트롤러에 알린다.
-    bool SubmitRhythmKey(FKey Key, EInputEvent InputEvent);
+    // 연타와 리듬에 쓰는 물리 키의 새 누름만 받아 일반 조작과 중복되지 않게 한다.
+    bool SubmitPhysicalKey(FKey Key, EInputEvent InputEvent);
+
+    // 키 안내 위젯이 현재 연타 요청에 지정된 물리 키를 표시할 때 사용한다.
+    FKey GetMashKey(FGameplayTag InputTag) const;
 
     // 자신을 시작한 시퀀스의 자연 종료와 외부 중단을 구분한다.
     void EndRhythmSequence(int32 RequestId, bool bCompleted);
@@ -116,6 +119,9 @@ private:
     // 모든 입력 방식이 같은 예약·위젯·입력 잠금과 시작 실패 처리를 거친다.
     bool OpenQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config, int32& NewRequestId, const FLMRhythmQTESettings* RhythmSettings, ULevelSequencePlayer* SequencePlayer);
 
+    // 시퀀스에 입력 마커가 있으면 그 구간을 쓰고 일반 리듬은 기존 박자를 준비한다.
+    bool PrepareRhythm(const FLMRhythmQTESettings& Settings, ULevelSequencePlayer* SequencePlayer, const ALMPlayerController* PlayerOwner);
+
     // 해당 재생 범위나 입력 창의 시작부터 흐른 초를 구한다.
     double GetRhythmTime() const;
 
@@ -127,6 +133,15 @@ private:
 
     // 외부 중단이나 시간 만료가 발생했으면 결과를 확정하고 true를 반환한다.
     bool CheckRequest();
+
+    // 마지막 누름 이후 경과시간을 반영한 연타 누름 수를 돌려준다. 부분 감소도 보존한다.
+    double GetMashPresses(double Now) const;
+
+    // 새 누름을 더하고 게이지가 가득 찼는지 반환한다.
+    bool AddMashPress(double Now);
+
+    // 행동 태그와 물리 키로 받은 연타를 같은 게이지에서 판정한다.
+    void SubmitMashPress();
 
     // 같은 시계에서 계산한 상태를 현재 위젯과 구독자에게 전달한다.
     void PublishProgress(const FKey& RhythmKey = FKey());
@@ -154,10 +169,13 @@ private:
     TMap<FKey, bool> HeldPhysicalKeys;
     FLMRhythmQTEChart RhythmChart;
     TWeakObjectPtr<ULevelSequencePlayer> RhythmSequencePlayer;
+    float RhythmBasePlayRate = 1.0f;
+    bool bRhythmSlowed = false;
     FDelegateHandle AppFocusHandle;
     int32 ActiveRequestId = INDEX_NONE;
     int32 NextRequestId = 1;
-    int32 PressCount = 0;
+    double MashPresses = 0.0;
+    double LastMashPressTime = 0.0;
     // 시퀀스가 있으면 재생 범위의 시작 시각, 그 외에는 입력 창을 연 실제 시각이다.
     double InputStartTime = 0.0;
     float InputProgress = 0.0f;

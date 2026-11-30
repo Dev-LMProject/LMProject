@@ -57,6 +57,18 @@ struct LUMIA_API FLMQTEConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE", meta = (ClampMin = "1"))
     int32 TargetPresses = 8;
 
+    // 지정하면 행동 태그 대신 이 물리 키의 새 누름만 연타로 받는다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE|Mash")
+    FKey MashKey;
+
+    // 한 번 누를 때 채우는 비율이다. 0이면 기존 TargetPresses로 계산한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE|Mash", meta = (ClampMin = "0", ClampMax = "1"))
+    float MashGainPerPress = 0.0f;
+
+    // 실제 1초 동안 줄어드는 게이지 비율이다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE|Mash", meta = (ClampMin = "0"))
+    float MashDecayPerSecond = 0.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE")
     FVector2D DragStart = FVector2D(0.2, 0.5);
 

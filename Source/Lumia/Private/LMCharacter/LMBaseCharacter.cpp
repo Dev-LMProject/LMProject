@@ -15,11 +15,110 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "GameplayAbilitySpec.h"
+#include "Kismet/GameplayStatics.h"
 #include "LMCombat/LMDodgeAbility.h"
+#include "LMComponent/LMScanComponent.h"
+#include "LMPlayer/LMPlayerController.h"
 #include "Misc/MemStack.h"
 #include "MotionWarpingComponent.h"
 #include "RootMotionModifier.h"
+#include "Sound/SoundBase.h"
+
+namespace
+{
+	// 사운드 애셋을 읽은 뒤 스트리밍 음원의 첫 재생 청크도 미리 요청한다.
+	void PrimeFeedbackSounds(TSharedPtr<FStreamableHandle> LoadedFeedback)
+	{
+		if (!LoadedFeedback) return;
+		TArray<USoundBase*> Sounds;
+		LoadedFeedback->GetLoadedAssets(Sounds);
+		for (USoundBase* LoadedSound : Sounds)
+		{
+			if (LoadedSound)
+				UGameplayStatics::PrimeSound(LoadedSound);
+		}
+	}
+}
+
+// 같은 애셋을 여러 타격에서 지정해도 한 번만 요청한다.
+void FLMBossCombatFeedback::AddAssetPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	if (!Sound.IsNull())
+		Paths.AddUnique(Sound.ToSoftObjectPath());
+	if (!Effect.IsNull())
+		Paths.AddUnique(Effect.ToSoftObjectPath());
+}
+
+// BP의 BeginPlay가 첫 공격을 시작할 수 있으므로 부모 호출 전에 로드를 요청한다.
+void ALMBaseCharacter::BeginPlay()
+{
+	TArray<FSoftObjectPath> Paths;
+	CollectFeedbackPaths(Paths);
+	if (!Paths.IsEmpty())
+		CombatFeedbackLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths), FStreamableDelegateWithHandle::CreateStatic(&PrimeFeedbackSounds));
+	Super::BeginPlay();
+}
+
+// 유효한 공격 데이터의 슬롯과 이 몸체의 스캔 사운드를 모은다.
+void ALMBaseCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	for (const auto& Entry : AttackFeedback)
+	{
+		if (IsValid(Entry.Key.Get()))
+			Entry.Value.AddAssetPaths(Paths);
+	}
+	const ULMScanComponent* Scan = FindComponentByClass<ULMScanComponent>();
+	if (Scan && !Scan->ScanSound.IsNull())
+		Paths.AddUnique(Scan->ScanSound.ToSoftObjectPath());
+}
+
+// 실제 타격 데이터를 Cue에 실어 같은 GA의 각 타가 자신의 소켓과 BP 설정을 쓰게 한다.
+void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData* HitData, USkeletalMeshComponent* StrikeMesh)
+{
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	if (!IsValid(ASC) || ASC->GetAvatarActor() != this || !IsValid(HitData) || !IsValid(StrikeMesh)) return;
+	const FLMBossCombatFeedback* Feedback = AttackFeedback.Find(HitData);
+	if (CueTag == LMGameplayTags::Cue_Combat_Attack)
+	{
+		if (!HitData->bPlayStrikeEffect && (!Feedback || Feedback->Effect.IsNull())) return;
+	}
+	else if (CueTag == LMGameplayTags::Cue_Combat_AttackSound)
+	{
+		if (!Feedback || Feedback->Sound.IsNull()) return;
+	}
+	else
+		return;
+
+	FGameplayCueParameters Cue;
+	Cue.Instigator = this;
+	Cue.SourceObject = HitData;
+	Cue.TargetAttachComponent = StrikeMesh;
+	Cue.Location = StrikeMesh->GetSocketLocation(HitData->GetStrikeSocket());
+	ASC->ExecuteGameplayCue(CueTag, Cue);
+}
+
+// 공격은 공격자의 월드에 표시하고 스캔음은 소유 플레이어에게만 들려준다.
+void ALMBaseCharacter::GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
+{
+	if (EventType != EGameplayCueEvent::Executed) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Scan)
+	{
+		const ULMScanComponent* Scan = Cast<ULMScanComponent>(Parameters.SourceObject.Get());
+		if (IsValid(Scan) && Scan->GetOwner() == this && IsPlayerControlled() && IsLocallyControlled() && Scan->ScanSound.IsValid())
+			UGameplayStatics::PlaySound2D(this, Scan->ScanSound.Get());
+		return;
+	}
+	if (Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_Attack && Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_AttackSound)
+		return;
+
+	const ULMAttackData* HitData = Cast<ULMAttackData>(Parameters.SourceObject.Get());
+	if (!IsValid(HitData)) return;
+	if (ALMPlayerController* LocalController = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+		LocalController->PlayAttackFeedback(*HitData, AttackFeedback.Find(HitData), Parameters);
+}
 
 /** 공통 GAS 연결을 관리할 캐릭터 기반을 생성한다. */
 /** 모든 캡슐형 전투 캐릭터가 같은 몸체 충돌 기본값을 사용하도록 한다. */
@@ -283,6 +382,11 @@ void ALMBaseCharacter::Landed(const FHitResult& Hit)
 /** 캐릭터 종료 시 남은 GAS 연결을 해제하고 부모 종료 처리를 수행한다. */
 void ALMBaseCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// 맵을 떠나면 대기 중인 프리로드 콜백과 이 몸체가 보관한 참조를 해제한다.
+	if (CombatFeedbackLoad)
+		CombatFeedbackLoad->CancelHandle();
+	CombatFeedbackLoad.Reset();
+
 	// 파생 클래스가 종료 순서상 먼저 해제한 경우 같은 정리를 반복하지 않는다.
 	if (CachedAbilitySystem.IsValid() || AbilityTagChangedHandle.IsValid())
 	{

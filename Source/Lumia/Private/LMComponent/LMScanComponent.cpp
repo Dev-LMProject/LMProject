@@ -1,5 +1,8 @@
 ﻿#include "LMComponent/LMScanComponent.h"
 #include "LMComponent/LMInteractionComponent.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "LMGameplayTags/LMGameplayTags.h"
 #include "LMInterface/LMBreakable.h"
 #include "LMCamera/LMPostProcessCameraModifier.h"
 #include "Engine/World.h"
@@ -57,6 +60,17 @@ bool ULMScanComponent::StartScan()
 
 	bIsScanning = true;
 	SetComponentTickEnabled(true);
+	// 대상 수나 페이드 갱신과 무관하게 스캔이 시작된 뒤 한 번만 알린다.
+	if (!ScanSound.IsNull())
+	{
+		if (UAbilitySystemComponent* ScanASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(GetOwner()))
+		{
+			FGameplayCueParameters Cue;
+			Cue.Instigator = GetOwner();
+			Cue.SourceObject = this;
+			ScanASC->ExecuteGameplayCue(LMGameplayTags::Cue_Scan, Cue);
+		}
+	}
 	return true;
 }
 

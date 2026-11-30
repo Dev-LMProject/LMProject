@@ -89,18 +89,18 @@ bool FLMRhythmPhysicalKeyTest::RunTest(const FString& Parameters)
 {
     ULMQTEComponent* Component = NewObject<ULMQTEComponent>();
     const FKey Mouse = EKeys::LeftMouseButton;
-    TestFalse(TEXT("Gameplay gets a press before the QTE"), Component->SubmitRhythmKey(Mouse, IE_Pressed));
+    TestFalse(TEXT("Gameplay gets a press before the QTE"), Component->SubmitPhysicalKey(Mouse, IE_Pressed));
     FLMQTETestAccess::ReserveSingleKey(*Component);
-    TestFalse(TEXT("Menu keys outside the chart reach gameplay"), Component->SubmitRhythmKey(EKeys::Escape, IE_Pressed));
-    TestFalse(TEXT("Menu releases reach gameplay"), Component->SubmitRhythmKey(EKeys::Escape, IE_Released));
-    TestTrue(TEXT("Held key cannot start a new action"), Component->SubmitRhythmKey(Mouse, IE_Repeat));
-    TestFalse(TEXT("Gameplay gets the release of its pre-held key"), Component->SubmitRhythmKey(Mouse, IE_Released));
-    TestTrue(TEXT("Fresh mouse double-click is consumed"), Component->SubmitRhythmKey(Mouse, IE_DoubleClick));
+    TestFalse(TEXT("Menu keys outside the chart reach gameplay"), Component->SubmitPhysicalKey(EKeys::Escape, IE_Pressed));
+    TestFalse(TEXT("Menu releases reach gameplay"), Component->SubmitPhysicalKey(EKeys::Escape, IE_Released));
+    TestTrue(TEXT("Held key cannot start a new action"), Component->SubmitPhysicalKey(Mouse, IE_Repeat));
+    TestFalse(TEXT("Gameplay gets the release of its pre-held key"), Component->SubmitPhysicalKey(Mouse, IE_Released));
+    TestTrue(TEXT("Fresh mouse double-click is consumed"), Component->SubmitPhysicalKey(Mouse, IE_DoubleClick));
     FLMQTETestAccess::Close(*Component);
-    TestTrue(TEXT("Repeat is consumed after close"), Component->SubmitRhythmKey(Mouse, IE_Repeat));
-    TestTrue(TEXT("Duplicate down is consumed after close"), Component->SubmitRhythmKey(Mouse, IE_Pressed));
-    TestFalse(TEXT("Real release still reaches gameplay"), Component->SubmitRhythmKey(Mouse, IE_Released));
-    TestFalse(TEXT("Next fresh click reaches gameplay"), Component->SubmitRhythmKey(Mouse, IE_Pressed));
+    TestTrue(TEXT("Repeat is consumed after close"), Component->SubmitPhysicalKey(Mouse, IE_Repeat));
+    TestTrue(TEXT("Duplicate down is consumed after close"), Component->SubmitPhysicalKey(Mouse, IE_Pressed));
+    TestFalse(TEXT("Real release still reaches gameplay"), Component->SubmitPhysicalKey(Mouse, IE_Released));
+    TestFalse(TEXT("Next fresh click reaches gameplay"), Component->SubmitPhysicalKey(Mouse, IE_Pressed));
     return true;
 }
 #endif

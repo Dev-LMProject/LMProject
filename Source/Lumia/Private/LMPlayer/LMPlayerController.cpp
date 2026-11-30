@@ -29,6 +29,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Abilities/GameplayAbility.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPuzzle/LMCubeRoomPuzzle.h"
@@ -40,10 +41,13 @@
 #include "Engine/StreamableManager.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMCombat/LMCombatEffectData.h"
+#include "LMCombat/LMAttackData.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "Sound/SoundBase.h"
 #include "Camera/CameraShakeBase.h"
 
 // 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
@@ -57,10 +61,10 @@ ALMPlayerController::ALMPlayerController()
 	LoreInventoryWidgetClass = InventoryWidget.Class;
 }
 
-// 리듬에 사용된 누름을 소비하고, 시작 전부터 눌렀던 키의 해제는 엔진에도 전달한다.
+// QTE 전용 누름은 점프와 전투 입력보다 먼저 소비하고, 키 해제는 엔진에도 전달한다.
 bool ALMPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
-	if (QTEComponent && QTEComponent->SubmitRhythmKey(Params.Key, Params.Event))
+	if (QTEComponent && QTEComponent->SubmitPhysicalKey(Params.Key, Params.Event))
 		return true;
 	return Super::InputKey(Params);
 }
@@ -194,52 +198,87 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 }
 
-// 체력 감소 결과 하나에서 효과 하나를 선택하고 플레이어의 성공에만 셰이크를 더한다.
+// 실제 피해 접점에서 보스 전용 또는 공용 이펙트 하나를 표시하고 치명타 셰이크를 더한다.
 void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 {
-	if (bIsEndingPlay || !CombatEffects || Result.ActualDamage <= 0 || Result.bSceneDamage || !IsLocalPlayerController())
+	if (bIsEndingPlay || Result.ActualDamage <= 0 || Result.bSceneDamage || !IsLocalPlayerController())
 		return;
 	ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
 	if (IsPaused() || bCinematicMode || (ViewManager && ViewManager->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE())
 		return;
+	const ALMBossMonsterCharacter* HitBoss = Cast<ALMBossMonsterCharacter>(Result.Target.Get());
+	if (HitBoss && !Result.HitLocation.ContainsNaN())
+	{
+		if (USoundBase* HitSound = HitBoss->HitFeedback.Sound.Get())
+			UGameplayStatics::PlaySoundAtLocation(this, HitSound, Result.HitLocation);
+	}
+
+	// 보스 소리와 이펙트는 독립적이다. 전용 이펙트가 준비되지 않았으면 기존 타격 설정을 쓴다.
 	const bool bStrongHit = Result.bPlayerAttack && Result.bCritical;
-	UNiagaraSystem* HitSystem = bStrongHit ? CombatEffects->CriticalHit.Get() : CombatEffects->NormalHit.Get();
-	const float HitScale = bStrongHit ? CombatEffects->CriticalHitScale : CombatEffects->NormalHitScale;
+	UNiagaraSystem* BossHitSystem = HitBoss ? HitBoss->HitFeedback.Effect.Get() : nullptr;
+	UNiagaraSystem* HitSystem = BossHitSystem;
+	float HitScale = 1.0f;
+	if (!HitSystem && CombatEffects)
+	{
+		HitSystem = bStrongHit ? CombatEffects->CriticalHit.Get() : CombatEffects->NormalHit.Get();
+		HitScale = bStrongHit ? CombatEffects->CriticalHitScale : CombatEffects->NormalHitScale;
+	}
 	if (HitSystem && FMath::IsFinite(HitScale) && HitScale > 0.0f && !Result.HitLocation.ContainsNaN() && !Result.HitDirection.ContainsNaN())
 	{
-		// 풀에서 꺼낸 인스턴스는 이전 색·크기를 남기지 않고 활성화 전에 다시 설정한다.
+		// 공용 이펙트에만 전투 색을 적용해 보스 BP에서 고른 Niagara의 원래 색을 살린다.
 		UNiagaraComponent* HitEffect = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitSystem, Result.HitLocation, Result.HitDirection.Rotation(), FVector(HitScale), true, false, ENCPoolMethod::AutoRelease, true);
 		if (HitEffect)
 		{
-			HitEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->HitColor);
+			if (!BossHitSystem)
+				HitEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->HitColor);
 			HitEffect->Activate(true);
 		}
 	}
 	// 다수 적을 동시에 맞혀도 짧은 간격에 셰이크가 겹치지 않게 한다.
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (bStrongHit && PlayerCameraManager && Now >= NextCriticalShakeTime && CombatEffects->CriticalShake.IsValid())
+	if (bStrongHit && CombatEffects && PlayerCameraManager && Now >= NextCriticalShakeTime && CombatEffects->CriticalShake.IsValid())
 	{
 		NextCriticalShakeTime = Now + 0.1;
 		PlayerCameraManager->StartCameraShake(CombatEffects->CriticalShake.Get(), 1.0f);
 	}
 }
 
-// 미들 공격 효과는 기존 손 소켓을 따라가며 종료 시 자동으로 풀에 돌아간다.
-void ALMPlayerController::PlayMonsterStrike(USkeletalMeshComponent* StrikeMesh, FName StrikeSocket)
+// 공격 이펙트는 선행 Cue에서, 공격음은 실제 타격 시작 Cue에서만 재생한다.
+void ALMPlayerController::PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters)
 {
-	if (bIsEndingPlay || !CombatEffects || !IsValid(StrikeMesh) || !StrikeMesh->DoesSocketExist(StrikeSocket) || !IsLocalPlayerController())
-		return;
-	ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (bIsEndingPlay || !IsLocalPlayerController()) return;
+	const ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
 	if (IsPaused() || bCinematicMode || (ViewManager && ViewManager->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE())
 		return;
-	UNiagaraSystem* StrikeSystem = CombatEffects->MonsterStrike.Get();
-	const float StrikeScale = CombatEffects->MonsterStrikeScale;
-	if (!StrikeSystem || !FMath::IsFinite(StrikeScale) || StrikeScale <= 0.0f)
+
+	// 몸체와 무기 중 타격창이 실제로 검사하는 메시의 첫 소켓에 붙인다.
+	USkeletalMeshComponent* StrikeMesh = Cast<USkeletalMeshComponent>(Parameters.TargetAttachComponent.Get());
+	const FName StrikeSocket = HitData.GetStrikeSocket();
+	if (!IsValid(StrikeMesh) || !StrikeMesh->DoesSocketExist(StrikeSocket)) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_AttackSound)
+	{
+		USoundBase* Sound = Feedback ? Feedback->Sound.Get() : nullptr;
+		if (Sound)
+			UGameplayStatics::SpawnSoundAttached(Sound, StrikeMesh, StrikeSocket, FVector::ZeroVector, EAttachLocation::SnapToTarget, true);
 		return;
+	}
+
+	UNiagaraSystem* StrikeSystem = Feedback ? Feedback->Effect.Get() : nullptr;
+	const bool bUseCommonEffect = !StrikeSystem;
+	float StrikeScale = 1.0f;
+	if (bUseCommonEffect)
+	{
+		if (!HitData.bPlayStrikeEffect || !CombatEffects) return;
+		StrikeSystem = CombatEffects->MonsterStrike.Get();
+		StrikeScale = CombatEffects->MonsterStrikeScale;
+	}
+	if (!StrikeSystem || !FMath::IsFinite(StrikeScale) || StrikeScale <= 0.0f) return;
+
 	UNiagaraComponent* StrikeEffect = UNiagaraFunctionLibrary::SpawnSystemAttached(StrikeSystem, StrikeMesh, StrikeSocket, FVector::ZeroVector, FRotator::ZeroRotator, FVector(StrikeScale), EAttachLocation::SnapToTarget, true, ENCPoolMethod::AutoRelease, false, true);
 	if (StrikeEffect)
 	{
-		StrikeEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->StrikeColor);
+		if (bUseCommonEffect)
+			StrikeEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->StrikeColor);
 		StrikeEffect->Activate(true);
 	}
 }
@@ -1374,20 +1413,31 @@ ULMQTEComponent* ALMPlayerController::GetQTEComponent() const
 // 하드코딩한 Q 대신 현재 매핑의 실제 키 표시명을 얻는다.
 FText ALMPlayerController::GetQTEInputText(FGameplayTag InputTag) const
 {
+	if (QTEComponent)
+	{
+		const FKey MashKey = QTEComponent->GetMashKey(InputTag);
+		if (MashKey.IsValid()) return MashKey.GetDisplayName(false);
+	}
+	const TArray<FKey> Keys = GetQTEInputKeys(InputTag);
+	if (Keys.IsEmpty()) return FText::GetEmpty();
+	if (Keys[0] == EKeys::LeftMouseButton) return FText::AsCultureInvariant(TEXT("LMB"));
+	return Keys[0].GetDisplayName(false);
+}
+
+// 같은 행동에 등록한 보조 키나 패드 버튼도 입력 안내와 같은 매핑에서 찾는다.
+TArray<FKey> ALMPlayerController::GetQTEInputKeys(FGameplayTag InputTag) const
+{
+	TArray<FKey> MappedKeys;
 	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
 	const UEnhancedInputLocalPlayerSubsystem* InputSystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
-	if (!InputSystem || !InputConfig) return FText::GetEmpty();
+	if (!InputSystem || !InputConfig) return MappedKeys;
 	for (const FLMAbilityInputBinding& Binding : InputConfig->AbilityInputs)
 	{
 		if (Binding.InputTag != InputTag || !Binding.InputAction) continue;
-		const TArray<FKey> Keys = InputSystem->QueryKeysMappedToAction(Binding.InputAction);
-		if (Keys.IsEmpty()) continue;
-		// 언어 설정에 관계없이 왼쪽 마우스 버튼은 LMB로 안내한다.
-		if (Keys[0] == EKeys::LeftMouseButton)
-			return FText::AsCultureInvariant(TEXT("LMB"));
-		return Keys[0].GetDisplayName(false);
+		for (const FKey& MappedKey : InputSystem->QueryKeysMappedToAction(Binding.InputAction))
+			MappedKeys.AddUnique(MappedKey);
 	}
-	return FText::GetEmpty();
+	return MappedKeys;
 }
 
 // QTE는 시퀀스 안에서도 동작하지만 다른 조작 화면과는 함께 열지 않는다.

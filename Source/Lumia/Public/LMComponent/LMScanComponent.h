@@ -9,6 +9,7 @@
 
 class UMeshComponent;
 class ULMPostProcessCameraModifier;
+class USoundBase;
 
 //스캔된 객체의 태두리를 따기 위한 메시 정보 구조체
 struct FLMScanMeshState
@@ -38,6 +39,10 @@ public:
 	UFUNCTION(BlueprintCallable,Category="Scan")
 	void StopScan();
 	bool InitializeScan(ULMPostProcessCameraModifier* InPostProcessModifier);
+
+	// 스캔이 실제로 시작됐을 때 로컬에서 한 번 재생한다. 비워 두면 소리를 생략한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Scan")
+	TSoftObjectPtr<USoundBase> ScanSound;
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	UPROPERTY(EditDefaultsOnly, Category = "Scan", meta = (ClampMin = "1.0", Units = "cm"))

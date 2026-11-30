@@ -6,6 +6,8 @@
 #include "Animation/AnimStateMachineTypes.h"
 #include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
@@ -13,10 +15,16 @@
 #include "LMCombat/LMAttackData.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMGameplayTags/LMGameplayTags.h"
+#include "NiagaraSystem.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "LMUI/LMQTEWidget.h"
 #include "LMUI/LMRuntimeRhythmWidget.h"
 #include "UObject/ConstructorHelpers.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -39,14 +47,35 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	CombatTeam = ELMCombatTeam::Enemy;
 	static ConstructorHelpers::FClassFinder<ULMQTEWidget> PressWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEPress"));
 	PhasePressWidget = PressWidget.Class;
+	// 검 대치는 점프와 같은 물리 키를 사용하고 공용 연타 위젯에 진행도를 표시한다.
+	static ConstructorHelpers::FClassFinder<ULMQTEWidget> MashWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEMash"));
+	BladeClashQTE.InteractionTag = LMGameplayTags::QTE_Interaction_Mash;
+	BladeClashQTE.MashKey = EKeys::SpaceBar;
+	BladeClashQTE.MashGainPerPress = 0.125f;
+	BladeClashQTE.MashDecayPerSecond = 0.08f;
+	BladeClashQTE.TimeLimit = 5.0f;
+	BladeClashQTE.WidgetClass = MashWidget.Class;
 	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
 	ParryRhythmWidget = RhythmWidget.Class;
+	ParryRhythmSequence = FSoftObjectPath(TEXT("/Game/_Sequence/LS_LM_BossParryQTE.LS_LM_BossParryQTE"));
+#if WITH_EDITOR
+	// 코드에서 지정한 기본 시퀀스도 쿠커가 수집할 수 있도록 경로만 등록한다.
+	if (HasAnyFlags(RF_ClassDefaultObject))
+		ParryRhythmSequence.ToSoftObjectPath().PostLoadPath(nullptr);
+#endif
 	static ConstructorHelpers::FObjectFinder<ULMAttackData> RhythmAttackData(TEXT("/Game/LMCharacter/LMPlayer/Data/LMAttackData/DA_LM_PlayerParryRhythmHit.DA_LM_PlayerParryRhythmHit"));
 	ParryRhythmAttackData = RhythmAttackData.Object;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	BossASC = CreateDefaultSubobject<ULMAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	BossASC->SetIsReplicated(false);
 	BossAttributes = CreateDefaultSubobject<ULMCombatAttributeSet>(TEXT("CombatAttributes"));
+}
+
+// 보스가 피해를 받았을 때 쓸 전용 연출도 공격과 같은 요청으로 읽는다.
+void ALMBossMonsterCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	Super::CollectFeedbackPaths(Paths);
+	HitFeedback.AddAssetPaths(Paths);
 }
 
 // 공통 ASC 연결이 끝나면 보스 BP가 지정한 능력을 부여하고 준비를 알린다.
@@ -67,8 +96,12 @@ void ALMBossMonsterCharacter::BeginPlay()
 	DamageHandle = BossAttributes->OnDamageApplied.AddUObject(this, &ALMBossMonsterCharacter::OnBossDamaged);
 	AttackSet->GiveAbilities(BossASC.Get(), this, GrantedAttacks);
 	bCombatReady = !GrantedAttacks.Handles.IsEmpty();
-	if (bCombatReady)
-		OnCombatReady();
+	if (!bCombatReady) return;
+
+	// 보스가 있는 월드에서만 미리 읽고, 전투가 끝날 때까지 핸들로 시퀀스를 보관한다.
+	if (!ParryRhythmSequence.IsNull())
+		ParrySequenceLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(ParryRhythmSequence.ToSoftObjectPath());
+	OnCombatReady();
 }
 
 // 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.
@@ -157,11 +190,16 @@ void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 	if (!bParryGroggy) return;
 	if (!bInPhaseTwo && EncounterPlayer.Get() == ParryingPlayer && ++ParryCount == 3)
 	{
-		if (StartParryRhythm(ParryingPlayer)) return;
-		if (!bParryGroggy || !bCombatReady || bInPhaseBreak || bInPhaseTwo) return;
-		// 입력 창을 열 수 없어도 기본 3초를 주고 다음 패링에서 리듬을 다시 시도한다.
-		ParryCount = 2;
-		HoldParryRhythmGroggy(0);
+		const TWeakObjectPtr<ALMPlayerCharacter> RhythmPlayer(ParryingPlayer);
+		// 로딩 중에 이미 세 번째 패링을 했으면 같은 플레이어의 입력을 완료 시점에 한 번만 연다.
+		if (ParrySequenceLoad && ParrySequenceLoad->IsLoadingInProgress())
+		{
+			const FStreamableDelegate ResumeParry = FStreamableDelegate::CreateUObject(this, &ThisClass::ContinueThirdParry, RhythmPlayer);
+			ParrySequenceLoad->BindCompleteDelegate(ResumeParry);
+			ParrySequenceLoad->BindCancelDelegate(ResumeParry);
+			return;
+		}
+		ContinueThirdParry(RhythmPlayer);
 		return;
 	}
 	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
@@ -298,6 +336,10 @@ void ALMBossMonsterCharacter::StopMelee(int64 _Run)
 void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bCombatReady = false;
+	// 맵을 떠나면 대기 중인 패링 콜백과 이 보스가 보관한 시퀀스를 함께 해제한다.
+	if (ParrySequenceLoad)
+		ParrySequenceLoad->CancelHandle();
+	ParrySequenceLoad.Reset();
 	bInPhaseBreak = false;
 	ClearParryRhythm();
 	ClearPhasePrompt();
@@ -308,3 +350,27 @@ void ALMBossMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	GrantedAttacks.RemoveFromAbilitySystem();
 	Super::EndPlay(EndPlayReason);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLMBossFeedbackPathsTest, "Lumia.Boss.Feedback.PreloadPaths", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// 빈 슬롯과 소리만 지정한 타격, 여러 타격이 공유하는 애셋의 프리로드 목록을 검사한다.
+bool FLMBossFeedbackPathsTest::RunTest(const FString& Parameters)
+{
+	FLMBossCombatFeedback Feedback;
+	TArray<FSoftObjectPath> Paths;
+	Feedback.AddAssetPaths(Paths);
+	TestTrue(TEXT("Empty slots request nothing"), Paths.IsEmpty());
+	Feedback.Sound = FSoftObjectPath(TEXT("/Game/Tests/A_LM_TestHit.A_LM_TestHit"));
+	Feedback.AddAssetPaths(Paths);
+	TestEqual(TEXT("Sound can be assigned on its own"), Paths.Num(), 1);
+	TestTrue(TEXT("The assigned sound is included"), Paths.Contains(Feedback.Sound.ToSoftObjectPath()));
+	Feedback.Effect = FSoftObjectPath(TEXT("/Game/Tests/NS_LM_TestHit.NS_LM_TestHit"));
+	Feedback.AddAssetPaths(Paths);
+	Feedback.Sound.Reset();
+	Feedback.AddAssetPaths(Paths);
+	TestEqual(TEXT("Shared assets are requested once"), Paths.Num(), 2);
+	TestTrue(TEXT("The Niagara slot is included"), Paths.Contains(Feedback.Effect.ToSoftObjectPath()));
+	return true;
+}
+#endif

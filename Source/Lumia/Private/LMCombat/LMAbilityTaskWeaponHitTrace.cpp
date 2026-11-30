@@ -1,6 +1,4 @@
 #include "LMCombat/LMAbilityTaskWeaponHitTrace.h"
-#include "LMPlayer/LMPlayerController.h"
-#include "Kismet/GameplayStatics.h"
 
 #include "Abilities/GameplayAbility.h"
 #include "Abilities/GameplayAbilityTypes.h"
@@ -19,12 +17,43 @@
 #include "LMCharacter/LMBaseCharacter.h"
 #include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
+#include "LMCharacter/LMPlayerCharacter.h"
 #include "LMCombat/LMAnimNotifyStateAttackHitWindow.h"
 #include "LMCombat/LMAttackData.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMInterface/LMBreakable.h"
 #include "LMGameplayTags/LMGameplayTags.h"
+#include "Misc/FrameRate.h"
 #include "Templates/UnrealTemplate.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
+
+// 섹션을 건너뛰어도 이전 섹션에서 다음 공격의 이펙트를 미리 보여 주지 않는다.
+void FLMWeaponHitWindowState::SetEffectTime(float SectionStart, FFrameRate FrameRate, int32 LeadFrames)
+{
+    const float LeadSeconds = FrameRate.IsValid() ? static_cast<float>(FrameRate.AsInterval() * FMath::Clamp(LeadFrames, 1, 2)) : 0.0f;
+    // 프레임을 초로 바꿀 때의 반올림 오차로 선행 시점이 한 틱 밀리지 않게 한다.
+    EffectTime = LeadSeconds > 0.0f ? FMath::Max(SectionStart, StartTime - LeadSeconds - UE_KINDA_SMALL_NUMBER) : StartTime;
+}
+
+// 선행 구간을 건너뛴 실제 Begin은 보충하고 이미 재생한 같은 타는 중복 처리하지 않는다.
+bool FLMWeaponHitWindowState::TakeEffect(float Position, bool bAtWindowBegin)
+{
+    if (!bAtWindowBegin)
+    {
+        if (Position < EffectTime || Position >= EndTime)
+        {
+            bEffectPlayed = false;
+            return false;
+        }
+        if (Position >= StartTime) return false;
+    }
+    if (bEffectPlayed) return false;
+    bEffectPlayed = true;
+    return true;
+}
 
 /** 입력만 보관하고 실제 검증과 이벤트 연결은 Activate에서 수행한다. */
 ULMAbilityTaskWeaponHitTrace* ULMAbilityTaskWeaponHitTrace::CreateWeaponHitTraceTask(UGameplayAbility* OwningAbility, UAnimMontage* InAttackMontage, ULMAttackData* InAttackData)
@@ -59,6 +88,9 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
         return;
     }
 
+    // 플레이어 낙하 GA는 기존 판정만 사용한다. 같은 공격 데이터를 쓰는 다른 GA에는 영향을 주지 않는다.
+    bPlayAttackFeedback = !(AttackerCharacter->IsA<ALMPlayerCharacter>() && Ability->GetAssetTags().HasTag(LMGameplayTags::Ability_Attack_Plunge));
+    const FFrameRate FrameRate = AttackMontage->GetSamplingFrameRate();
     for (const FAnimNotifyEvent& NotifyEvent : AttackMontage->Notifies)
     {
         ULMAnimNotifyStateAttackHitWindow* WindowNotify = Cast<ULMAnimNotifyStateAttackHitWindow>(NotifyEvent.NotifyStateClass.Get());
@@ -133,6 +165,7 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
         Window.SocketMesh = SocketMesh;
         Window.StartTime = StartTime;
         Window.EndTime = EndTime;
+        Window.SetEffectTime(SectionStart, FrameRate, WindowNotify->EffectLeadFrames);
         Window.SocketPairs.Reserve(SocketPairs.Num());
         for (const FLMTraceSocketPair& Pair : SocketPairs)
             Window.SocketPairs.AddDefaulted_GetRef().Sockets = Pair;
@@ -165,6 +198,15 @@ void ULMAbilityTaskWeaponHitTrace::Activate()
     if (!GameplayEventHandle.IsValid() || !PoseFinalizedHandle.IsValid())
     {
         StopTraceWithWarning(TEXT("Failed to register hit-window or pose callbacks."));
+        return;
+    }
+
+    // 섹션 첫 프레임이 선행 구간이면 첫 포즈 콜백까지 기다리지 않는다.
+    if (!bPlayAttackFeedback || !Instance->IsPlaying()) return;
+    const float InitialPosition = Instance->GetPosition();
+    for (FLMWeaponHitWindowState& Window : HitWindows)
+    {
+        if (!UpdateWindowEffect(Window, InitialPosition, false)) return;
     }
 }
 
@@ -203,6 +245,15 @@ FAnimMontageInstance* ULMAbilityTaskWeaponHitTrace::GetValidAttackInstance() con
     return Instance;
 }
 
+// 타격마다 별도로 소비하며 Cue 콜백이 공격을 바꾼 경우 이전 실행을 중단한다.
+bool ULMAbilityTaskWeaponHitTrace::UpdateWindowEffect(FLMWeaponHitWindowState& Window, float Position, bool bAtWindowBegin)
+{
+    if (!bPlayAttackFeedback || !Window.TakeEffect(Position, bAtWindowBegin) || !Window.SocketMesh.IsValid()) return true;
+    const uint32 BeforeCue = TraceRevision;
+    AttackerCharacter->ExecuteAttackCue(LMGameplayTags::Cue_Combat_Attack, Window.AttackData.Get(), Window.SocketMesh.Get());
+    return BeforeCue == TraceRevision && GetValidAttackInstance() != nullptr;
+}
+
 /** 이벤트의 공격자·몽타주·재생 ID·Notify 객체를 확인한 뒤 해당 타격창만 변경한다. */
 void ULMAbilityTaskWeaponHitTrace::HandleHitWindowEvent(FGameplayTag EventTag, const FGameplayEventData* Payload)
 {
@@ -235,22 +286,21 @@ void ULMAbilityTaskWeaponHitTrace::HandleHitWindowEvent(FGameplayTag EventTag, c
                 return;
             }
 
+            // 한 게임 틱에 선행 시점과 Begin을 함께 넘긴 경우에도 판정을 열기 전에 한 번 재생한다.
+            if (!UpdateWindowEffect(Window, Position, true)) return;
             Window.ProcessedReceivers.Reset();
             Window.bOpen = true;
             Window.bPendingLastPose = false;
             ++TraceRevision;
-            // 기존 타격창을 재사용하므로 물기와 플레이어 공격에는 별도 효과를 추가하지 않는다.
-            if (Window.AttackData.IsValid() && Window.AttackData->bPlayStrikeEffect)
-            {
-                if (ALMPlayerController* EffectPlayer = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
-                    EffectPlayer->PlayMonsterStrike(Window.SocketMesh.Get(), Window.AttackData->TraceStartSocket);
-            }
+            if (bPlayAttackFeedback && Window.SocketMesh.IsValid())
+                AttackerCharacter->ExecuteAttackCue(LMGameplayTags::Cue_Combat_AttackSound, Window.AttackData.Get(), Window.SocketMesh.Get());
         }
         else if (EventTag == LMGameplayTags::Event_Combat_HitWindow_End && Window.bOpen)
         {
             // End 알림 시점에는 뼈 갱신 전일 수 있으므로 마지막 완료 포즈를 한 번 기다린다.
             Window.bOpen = false;
             Window.bPendingLastPose = true;
+            Window.bEffectPlayed = false;
             ++TraceRevision;
         }
         else if (EventTag == LMGameplayTags::Event_Combat_HitWindow_Cancel && (Window.bOpen || Window.bPendingLastPose))
@@ -258,6 +308,7 @@ void ULMAbilityTaskWeaponHitTrace::HandleHitWindowEvent(FGameplayTag EventTag, c
             // 취소된 타격은 남은 경로를 보충해서 피해를 주지 않는다.
             Window.bOpen = false;
             Window.bPendingLastPose = false;
+            Window.bEffectPlayed = false;
             ++TraceRevision;
         }
 
@@ -319,6 +370,9 @@ void ULMAbilityTaskWeaponHitTrace::HandlePoseFinalized()
             StopTraceWithWarning(TEXT("A hit window lost its attack data or socket mesh."));
             return;
         }
+
+        // 현재 실제로 재생 중인 위치만 검사해 점프로 지나친 타격창의 이펙트를 배제한다.
+        if (Instance->IsPlaying() && !UpdateWindowEffect(Window, Position, false)) return;
 
         // 피해 콜백 전에 모든 쌍의 위치를 읽고, 닫힌 타격창도 다음 Begin에 쓸 자세를 보관한다.
         for (FLMWeaponHitPairState& Pair : Window.SocketPairs)
@@ -586,6 +640,7 @@ void ULMAbilityTaskWeaponHitTrace::ResetForMontageJump()
     {
         Window.bOpen = false;
         Window.bPendingLastPose = false;
+        Window.bEffectPlayed = false;
         Window.ProcessedReceivers.Reset();
     }
 }
@@ -623,3 +678,44 @@ void ULMAbilityTaskWeaponHitTrace::OnDestroy(bool bInOwnerFinished)
     // 피해 콜백에서 종료될 수 있으므로 현재 참조 중일 수 있는 HitWindows 배열은 여기서 제거하지 않는다.
     Super::OnDestroy(bInOwnerFinished);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLMAttackEffectTimingTest, "Lumia.Combat.Feedback.HitWindowTiming", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// 같은 타의 중복, 연타, 섹션 점프, 반복과 낮은 FPS에서 Begin 보충을 검사한다.
+bool FLMAttackEffectTimingTest::RunTest(const FString& Parameters)
+{
+    for (int32 Rate : {24, 30, 60})
+    {
+        for (int32 Lead : {1, 2})
+        {
+            FLMWeaponHitWindowState Window;
+            Window.StartTime = 32.0f / Rate;
+            Window.EndTime = 36.0f / Rate;
+            Window.SetEffectTime(0.0f, FFrameRate(Rate, 1), Lead);
+            const float CuePosition = static_cast<float>(32 - Lead) / Rate;
+            TestFalse(TEXT("The preceding frame stays silent"), Window.TakeEffect(CuePosition - 1.0f / Rate, false));
+            TestTrue(TEXT("The requested montage frame plays"), Window.TakeEffect(CuePosition, false));
+            TestFalse(TEXT("A second pose does not repeat"), Window.TakeEffect(CuePosition, false));
+            TestFalse(TEXT("Begin does not repeat the preview"), Window.TakeEffect(Window.StartTime, true));
+            TestFalse(TEXT("A skipped section does not play late"), Window.TakeEffect(Window.EndTime + 1.0f, false));
+            TestTrue(TEXT("A new traversal can play again"), Window.TakeEffect(CuePosition, false));
+        }
+    }
+
+    FLMWeaponHitWindowState FirstHit;
+    FirstHit.StartTime = 1.01f;
+    FirstHit.EndTime = 1.2f;
+    FirstHit.SetEffectTime(1.0f, FFrameRate(30, 1), 2);
+    FLMWeaponHitWindowState NextHit;
+    NextHit.StartTime = 1.4f;
+    NextHit.EndTime = 1.6f;
+    NextHit.SetEffectTime(1.0f, FFrameRate(30, 1), 1);
+    TestFalse(TEXT("A different section cannot preview the hit"), FirstHit.TakeEffect(0.99999f, false));
+    TestTrue(TEXT("The first frame of the section can play"), FirstHit.TakeEffect(1.0f, false));
+    TestFalse(TEXT("The next hit waits for its own timing"), NextHit.TakeEffect(1.0f, false));
+    TestTrue(TEXT("The next hit catches up on its own Begin"), NextHit.TakeEffect(NextHit.StartTime, true));
+    TestFalse(TEXT("The catch-up is also consumed once"), NextHit.TakeEffect(NextHit.StartTime, true));
+    return true;
+}
+#endif

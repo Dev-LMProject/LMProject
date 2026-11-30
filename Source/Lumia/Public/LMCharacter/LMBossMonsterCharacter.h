@@ -5,9 +5,11 @@
 #include "LMCharacter/LMBaseCharacter.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "LMQTE/LMQTETypes.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMBossMonsterCharacter.generated.h"
 
 struct FLMBossAttackPattern;
+struct FStreamableHandle;
 class UAbilitySystemComponent;
 class ALMPlayerCameraManager;
 class ALMPlayerCharacter;
@@ -140,7 +142,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Boss", meta = (ClampMin = "1.0", Units = "cm"))
 	float MeleeRange = 200.0f;
 
+	// 보스의 HP가 감소한 접점에서 재생한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Boss|Effects")
+	FLMBossCombatFeedback HitFeedback;
+
 protected:
+	// 보스 피격 소리와 이펙트도 공격 연출과 함께 읽는다.
+	virtual void CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const override;
+
 	// 시길룸을 ASC에 연결하고 공격 세트를 부여한다.
 	virtual void BeginPlay() override;
 
@@ -212,6 +221,9 @@ private:
 	// 세 번째 패링에서 플레이어 입력과 선택한 시퀀스를 함께 연다.
 	bool StartParryRhythm(ALMPlayerCharacter* ParryingPlayer);
 
+	// 시퀀스가 준비되면 세 번째 패링을 이어가고 입력을 열 수 없으면 그로기를 복구한다.
+	void ContinueThirdParry(TWeakObjectPtr<ALMPlayerCharacter> ParryingPlayer);
+
 	// 이번 보스가 소유한 입력과 시퀀스만 닫고 다음 세 번의 패링을 준비한다.
 	void ClearParryRhythm();
 
@@ -225,7 +237,7 @@ private:
 
 	// 시퀀스가 비어 있으면 같은 악보를 화면에서 독립 재생한다.
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
-	TObjectPtr<ULevelSequence> ParryRhythmSequence;
+	TSoftObjectPtr<ULevelSequence> ParryRhythmSequence;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Parry Rhythm")
 	TSubclassOf<ULMRuntimeRhythmWidget> ParryRhythmWidget;
@@ -243,6 +255,7 @@ private:
 	UPROPERTY(VisibleInstanceOnly, Transient, Category = "LM|Boss|Parry Rhythm")
 	int32 ParryRhythmRequestId = INDEX_NONE;
 
+	TSharedPtr<FStreamableHandle> ParrySequenceLoad;
 	TWeakObjectPtr<ULMQTEComponent> ParryRhythmQTE;
 	TWeakObjectPtr<ALMPlayerCameraManager> ParryRhythmCamera;
 	TWeakObjectPtr<ULevelSequencePlayer> ParryRhythmSequencePlayer;
@@ -294,6 +307,10 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase", meta = (ClampMin = "0.01", Units = "s"))
 	float PhaseInputSeconds = 1.2f;
 
+	// 검이 맞닿은 시퀀서 마커에서 여는 연타 창의 게이지와 제한 시간이다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase")
+	FLMQTEConfig BladeClashQTE;
+
 	// 이번 보스가 요청한 입력 창만 취소하거나 결과를 받을 수 있도록 보관한다.
 	TWeakObjectPtr<ULMQTEComponent> PhaseQTE;
 	TWeakObjectPtr<ALMPlayerCameraManager> PhaseCamera;
@@ -312,6 +329,10 @@ private:
 
 	// 실제 전투의 보스와 플레이어를 시퀀스에 연결한 뒤 재생한다.
 	void StartPhaseSequence();
+
+	// 현재 전환 시퀀스가 두 검이 맞닿는 프레임에 도착했을 때 연타 창을 연다.
+	UFUNCTION()
+	void HandleBladeClashPause();
 
 	// 대기 중인 키를 차례로 열고, 시퀀스 재생까지 끝나면 2페이즈를 시작한다.
 	void ContinuePhaseSequence();

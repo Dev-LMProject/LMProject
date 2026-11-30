@@ -2,6 +2,10 @@
 
 namespace LMGameplayTags
 {
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Attack, "GameplayCue.LM.Combat.Attack", "타격별 선행 공격 이펙트");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_AttackSound, "GameplayCue.LM.Combat.AttackSound", "타격 시작 시 공격음");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Scan, "GameplayCue.LM.Scan", "스캔 시작음");
+
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_Critical, "LM.Damage.Critical", "이번 타격의 치명타 판정");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Press, "LM.QTE.Interaction.Press", "한 번 누르기 판정");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Mash, "LM.QTE.Interaction.Mash", "서로 다른 누름 횟수 판정");

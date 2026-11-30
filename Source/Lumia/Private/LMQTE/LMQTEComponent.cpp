@@ -40,11 +40,13 @@ bool ULMQTEComponent::IsConfigValid(const FLMQTEConfig& _Config) const
     const bool bPressRule = _Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Press);
     const bool bMashRule = _Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash);
     const bool bDragRule = _Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Drag);
-    if ((!bPressRule && !bMashRule && !bDragRule) || !_Config.InputTag.IsValid() || !FMath::IsFinite(_Config.TimeLimit) || _Config.TimeLimit <= 0.0f)
+    const bool bPhysicalMash = bMashRule && _Config.MashKey.IsValid();
+    if ((!bPressRule && !bMashRule && !bDragRule) || (!bPhysicalMash && !_Config.InputTag.IsValid()) || !FMath::IsFinite(_Config.TimeLimit) || _Config.TimeLimit <= 0.0f)
     {
         return false;
     }
-    if (bMashRule && _Config.TargetPresses < 1) return false;
+    if (bMashRule)
+        return _Config.TargetPresses >= 1 && (!bPhysicalMash || _Config.MashKey.IsDigital()) && FMath::IsFinite(_Config.MashGainPerPress) && FMath::IsWithinInclusive(_Config.MashGainPerPress, 0.0f, 1.0f) && FMath::IsFinite(_Config.MashDecayPerSecond) && _Config.MashDecayPerSecond >= 0.0f;
     if (!bDragRule) return true;
 
     // 시작과 목표 영역이 겹치면 움직임 없이 성공하므로 해당 설정을 거부한다.
@@ -73,19 +75,7 @@ bool ULMQTEComponent::OpenQTE(AActor* _RequestOwner, const FLMQTEConfig& _Config
     {
         return false;
     }
-    if (RhythmSettings)
-    {
-        TOptional<double> ClipDuration;
-        if (SequencePlayer)
-        {
-            if (!IsValid(SequencePlayer) || SequencePlayer->GetWorld() != GetWorld()) return false;
-            ClipDuration = SequencePlayer->GetDuration().AsSeconds();
-        }
-        if (!RhythmChart.Prepare(*RhythmSettings, ClipDuration)) return false;
-        RhythmSequencePlayer = SequencePlayer;
-        if (SequencePlayer)
-            InputStartTime = SequencePlayer->GetStartTime().AsSeconds();
-    }
+    if (RhythmSettings && !PrepareRhythm(*RhythmSettings, SequencePlayer, PlayerOwner)) return false;
 
     // 준비 단계도 예약하여 위젯 BP 콜백이 다른 화면이나 QTE를 열지 못하게 한다.
     bStarting = true;
@@ -145,7 +135,8 @@ void ULMQTEComponent::BeginInput()
 {
     if (RhythmSequencePlayer.IsExplicitlyNull())
         InputStartTime = FPlatformTime::Seconds();
-    PressCount = 0;
+    MashPresses = 0.0;
+    LastMashPressTime = InputStartTime;
     InputProgress = 0.0f;
     bDragging = false;
     bMustRelease = HeldInputs.Contains(Config.InputTag);
@@ -178,7 +169,43 @@ float ULMQTEComponent::GetRemainingRatio() const
 // 위젯이 별도 횟수나 위치 판정을 보관하지 않도록 진행도만 제공한다.
 float ULMQTEComponent::GetInputProgress() const
 {
-    return bActive ? InputProgress : 0.0f;
+    if (!bActive) return 0.0f;
+    if (Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash))
+        return static_cast<float>(GetMashPresses(FPlatformTime::Seconds()) / Config.TargetPresses);
+    return InputProgress;
+}
+
+// 위젯 초기화 중에도 화면에 표시할 키와 판정에 쓰는 키가 일치해야 한다.
+FKey ULMQTEComponent::GetMashKey(FGameplayTag InputTag) const
+{
+    if (HasActiveQTE() && Config.InputTag == InputTag && Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash))
+        return Config.MashKey;
+    return EKeys::Invalid;
+}
+
+// 첫 누름 전과 게이지가 빈 뒤의 대기 시간은 다음 누름에서 차감하지 않는다.
+double ULMQTEComponent::GetMashPresses(double Now) const
+{
+    const double Elapsed = FMath::Max(0.0, Now - LastMashPressTime);
+    return FMath::Max(0.0, MashPresses - Elapsed * Config.MashDecayPerSecond * Config.TargetPresses);
+}
+
+// 기존 횟수 방식은 정확히 한 번씩 더하고, 비율을 지정한 요청은 같은 단위로 환산한다.
+bool ULMQTEComponent::AddMashPress(double Now)
+{
+    const double Gain = Config.MashGainPerPress > 0.0f ? static_cast<double>(Config.MashGainPerPress) * Config.TargetPresses : 1.0;
+    MashPresses = FMath::Min(GetMashPresses(Now) + Gain, static_cast<double>(Config.TargetPresses));
+    LastMashPressTime = Now;
+    return MashPresses >= Config.TargetPresses;
+}
+
+// 마지막 입력은 즉시 성공 처리하고 남은 입력은 UI에 반영한다.
+void ULMQTEComponent::SubmitMashPress()
+{
+    if (AddMashPress(FPlatformTime::Seconds()))
+        FinishQTE(ELMQTEResult::Success);
+    else
+        PublishProgress();
 }
 
 // 외부 취소를 시간 만료보다 먼저 처리하며 마감 시각의 입력은 성공시키지 않는다.
@@ -227,15 +254,8 @@ void ULMQTEComponent::SubmitButtonPress(FGameplayTag InputTag)
         FinishQTE(ELMQTEResult::Success);
         return;
     }
-    if (Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash))
-    {
-        ++PressCount;
-        InputProgress = FMath::Clamp(static_cast<float>(PressCount) / static_cast<float>(Config.TargetPresses), 0.0f, 1.0f);
-        if (PressCount >= Config.TargetPresses)
-            FinishQTE(ELMQTEResult::Success);
-        else
-            PublishProgress();
-    }
+    if (Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash) && !Config.MashKey.IsValid())
+        SubmitMashPress();
 }
 
 // 입력 창이 닫혀 있어도 실제 해제는 다음 요청의 누름 상태에 반영한다.
@@ -334,7 +354,7 @@ void ULMQTEComponent::PublishProgress(const FKey& RhythmKey)
     if (!bActive) return;
     const int32 ProgressRequestId = ActiveRequestId;
     const float RemainingRatio = GetRemainingRatio();
-    float ProgressValue = InputProgress;
+    float ProgressValue = GetInputProgress();
     if (RhythmChart.TotalNotes)
     {
         UpdateRhythm(GetRhythmTime(), RhythmKey);
@@ -366,6 +386,10 @@ void ULMQTEComponent::FinishQTE(ELMQTEResult Result)
 void ULMQTEComponent::ClearRequest()
 {
     SetComponentTickEnabled(false);
+    // 입력 대기 중 취소되거나 화면이 닫혀도 이 요청이 늦춘 재생기만 복원한다.
+    if (bRhythmSlowed && RhythmSequencePlayer.IsValid())
+        RhythmSequencePlayer->SetPlayRate(RhythmBasePlayRate);
+    bRhythmSlowed = false;
     if (AActor* CurrentOwner = RequestOwner.Get())
         CurrentOwner->OnEndPlay.RemoveDynamic(this, &ThisClass::HandleRequestOwnerEndPlay);
 
@@ -389,7 +413,8 @@ void ULMQTEComponent::ClearRequest()
     RhythmChart = FLMRhythmQTEChart();
     RhythmSequencePlayer.Reset();
     ActiveRequestId = INDEX_NONE;
-    PressCount = 0;
+    MashPresses = 0.0;
+    LastMashPressTime = 0.0;
     InputProgress = 0.0f;
     InputStartTime = 0.0;
     bDragging = false;

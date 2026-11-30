@@ -12,6 +12,18 @@
 #include "LMQTE/LMQTEComponent.h"
 #include "LMUI/LMRuntimeRhythmWidget.h"
 
+// 로드 대기 중 대상이나 페이즈가 바뀌면 이전 패링의 입력을 열지 않는다.
+void ALMBossMonsterCharacter::ContinueThirdParry(TWeakObjectPtr<ALMPlayerCharacter> ParryingPlayer)
+{
+	if (!bParryGroggy || !bCombatReady || bInPhaseBreak || bInPhaseTwo || ParryCount != 3) return;
+	if (ParryingPlayer.IsValid() && EncounterPlayer == ParryingPlayer && StartParryRhythm(ParryingPlayer.Get())) return;
+	if (!bParryGroggy || !bCombatReady || bInPhaseBreak || bInPhaseTwo) return;
+
+	// 입력을 열 수 없으면 기본 그로기를 보장하고 다음 패링에서 다시 시도한다.
+	ParryCount = 2;
+	HoldParryRhythmGroggy(0);
+}
+
 // 실제로 패링한 플레이어에게 입력을 열고, 지정된 경우에만 시퀀스 재생기를 연결한다.
 bool ALMBossMonsterCharacter::StartParryRhythm(ALMPlayerCharacter* ParryingPlayer)
 {
@@ -25,19 +37,20 @@ bool ALMBossMonsterCharacter::StartParryRhythm(ALMPlayerCharacter* ParryingPlaye
 	ULMAttackAbility* ParryAbility = IsValid(PlayerAbilities) ? Cast<ULMAttackAbility>(PlayerAbilities->GetAnimatingAbility()) : nullptr;
 	ALMPlayerCameraManager* Camera = Cast<ALMPlayerCameraManager>(InputController->PlayerCameraManager);
 	ULevelSequencePlayer* SequencePlayer = nullptr;
-	if (ParryRhythmSequence)
+	if (!ParryRhythmSequence.IsNull())
 	{
-		if (!IsValid(Camera) || Camera->IsSequenceCameraActive()) return false;
+		ULevelSequence* Sequence = ParryRhythmSequence.Get();
+		if (!IsValid(Sequence) || !IsValid(Camera) || Camera->IsSequenceCameraActive()) return false;
 
 		// 작성자가 노출한 역할만 바인딩하므로 카메라 컷만 있는 시퀀스도 재생할 수 있다.
 		static const FName PlayerRole(TEXT("Player"));
 		static const FName BossRole(TEXT("Boss"));
 		TMap<FName, AActor*> Bindings;
-		if (!ParryRhythmSequence->FindBindingsByTag(PlayerRole).IsEmpty())
+		if (!Sequence->FindBindingsByTag(PlayerRole).IsEmpty())
 			Bindings.Add(PlayerRole, ParryingPlayer);
-		if (!ParryRhythmSequence->FindBindingsByTag(BossRole).IsEmpty())
+		if (!Sequence->FindBindingsByTag(BossRole).IsEmpty())
 			Bindings.Add(BossRole, this);
-		if (!Camera->PlayBoundSequence(ParryRhythmSequence, Bindings)) return false;
+		if (!Camera->PlayBoundSequence(Sequence, Bindings)) return false;
 		SequencePlayer = Camera->GetActiveSequencePlayer();
 		if (!IsValid(SequencePlayer)) return false;
 		ParryRhythmCamera = Camera;
