@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCombat/LMCombatEffectData.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LMFieldMonsterCharacter.generated.h"
@@ -40,7 +41,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LM|SceneCombat")
 	void SetEliteFightRules(bool _bEliteFightRules);
 
-	// 지정 이벤트 상태에서만 같은 공격 DA의 이벤트 피해를 선택한다.
+	// 공통 기본공격은 몸체의 피해 설정을 사용하고 나머지 공격은 기존 DA 값을 유지한다.
 	virtual float GetAttackDamage(const ULMAttackData* AttackData) const override;
 
 	// 지정 플레이어의 시연을 준비하거나 끝내며 같은 활성 요청은 타격 기록을 유지한다.
@@ -78,6 +79,21 @@ public:
 	// ASC 준비 여부와 구분하여 확정된 사망 상태를 반환한다.
 	// 준비되지 않은 몬스터를 사망한 몬스터로 취급하지 않는다.
 	FORCEINLINE bool IsDead() const{return bIsDead;}
+
+	// 효과 파일은 공용 DA에서 관리하고 각 몬스터 BP는 종류와 배치만 지정한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects")
+	ELMDeathEffect DeathEffect = ELMDeathEffect::None;
+
+	// 몸통 본 또는 소켓을 지정하며 비어 있거나 없으면 액터 중심을 사용한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects")
+	FName DeathEffectSocket = NAME_None;
+
+	// 소켓 방향을 기준으로 더할 거리이며 메시 크기로 거리를 중복 확대하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects", meta = (Units = "cm"))
+	FVector DeathEffectOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects", meta = (ClampMin = "0.01", ClampMax = "5.0"))
+	float DeathEffectScale = 1.0f;
 
 	// 충돌을 정리한 뒤 캐릭터 BP에 사망 후 처리를 한 번 전달한다.
 	UFUNCTION(BlueprintImplementableEvent, Category = "LM|Death")
@@ -312,6 +328,18 @@ public:
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack")
 	TSubclassOf<ULMAttackAbility> AttackAbilityClass;
+
+	// 이 목록의 공격만 몸체별 피해를 사용하며 비어 있으면 기존 DA 경로를 유지한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack", AdvancedDisplay)
+	TArray<TObjectPtr<ULMAttackData>> BasicAttackData;
+
+	// 공통 기본공격을 적중시켰을 때 사용할 치명타 적용 전 피해다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack", meta = (ClampMin = "0", ClampMax = "100000"))
+	int32 BasicAttackDamage = 0;
+
+	// 엘리트 전투 규칙이 켜진 동안만 사용하며 0이면 기본공격 피해를 유지한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack", meta = (ClampMin = "0", ClampMax = "100000"))
+	int32 EventAttackDamage = 0;
 
 	// 캡슐 중심 사이의 수평 거리로 판단하는 기본공격 시작 사거리다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Combat Distance", meta = (ClampMin = "1.0", Units = "cm"))

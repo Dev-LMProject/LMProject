@@ -4,12 +4,16 @@
 
 namespace LMGameplayTags
 {
+	// 플레이어가 하나 이상의 진행 중 전투에 참여하고 있다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Combat);
 	// 실제 패링 성공 순간의 카메라와 소리다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Parry);
 	// 실제 타격창에 앞서 재생하는 공격자의 이펙트다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Attack);
 	// 타격창 시작 시 재생하는 공격음이다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_AttackSound);
+	// 실제 사망이 확정된 위치에서 한 번 재생하는 몬스터 폭발이다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Death);
 	// 로컬 스캔이 시작됐을 때 한 번 재생하는 소리다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Scan);
 

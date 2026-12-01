@@ -59,6 +59,9 @@ public:
     // 교전 표시와 그룹 전체의 대상을 해제하되 소속은 유지한다.
     UFUNCTION(BlueprintCallable, Category = "LM|CombatArea")
     void EndCombat();
+
+	// 소형 묶음이 아닌 전체 등록 몬스터의 생존 상태로 플레이어 교전을 갱신한다.
+	void RefreshPlayerCombat();
 	
 	// 공격 접근과 저속 추적에 사용할 플레이어 위치를 읽는다.
 	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "LM|CombatArea")

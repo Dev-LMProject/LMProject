@@ -104,6 +104,12 @@ void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData
 void ALMBaseCharacter::GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
 {
 	if (EventType != EGameplayCueEvent::Executed) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_Death)
+	{
+		if (ALMPlayerController* DeathController = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+			DeathController->PlayDeathEffect(Parameters);
+		return;
+	}
 	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_Parry)
 	{
 		if (ALMPlayerController* ParryController = Cast<ALMPlayerController>(GetController()))

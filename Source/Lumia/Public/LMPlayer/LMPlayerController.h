@@ -40,6 +40,9 @@ class ALMBaseCharacter;
 // 매 프레임 카메라 계산이 끝났다는 사실을 C++ Task에 알린다.
 DECLARE_MULTICAST_DELEGATE(FLMFocusFrameDelegate);
 
+// 회복을 막는 QTE·시네마틱 입력 상태가 바뀌었음을 알린다.
+DECLARE_MULTICAST_DELEGATE(FLMRegenStateChanged);
+
 // 선택 대상이 A에서 B 또는 nullptr로 바뀌었을 때 새 대상을 전달한다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLMFocusChangedDelegate, AActor*, FocusTarget);
 
@@ -50,8 +53,25 @@ class LUMIA_API ALMPlayerController : public APlayerController
 	GENERATED_BODY()
 	
 public:
+	// 전투 출처별로 등록하여 겹친 방 하나가 끝나도 남은 전투를 보존한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Combat")
+	void SetCombatActive(AActor* Source, bool bActive);
+
+	// 연출·QTE·일시정지에서는 자동 회복하지 않는다.
+	bool CanRegainHealth() const;
+
+	using APlayerController::SetCinematicMode;
+
+	// 엔진이 시네마틱 상태를 확정한 뒤 호출하는 입력 훅에서 회복 감시에 알린다.
+	virtual void SetCinematicMode(bool bInCinematicMode, bool bAffectsMovement, bool bAffectsTurning) override;
+
+	FLMRegenStateChanged OnRegenStateChanged;
+
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
+
+	// 실제 사망 Cue의 위치에서 공용 DA의 폭발을 재생하며 QTE 결정타도 허용한다.
+	void PlayDeathEffect(const FGameplayCueParameters& Parameters);
 
 	// 로컬 회피의 한 실행만 전역 시간 배율을 잠시 소유한다.
 	bool BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds);
@@ -279,11 +299,25 @@ protected:
 	
 	// UserHUD를 화면에서 제거하고 기본 입력 매핑을 해제한다.
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	// 재도전으로 몸체를 떠날 때 이전 생명의 전투 상태를 정리한다.
+	virtual void OnUnPossess() override;
 	
 	/** 이번 프레임에 수집된 능력 입력을 ASC에서 처리한다. */
 	virtual void PostProcessInput(const float DeltaTime, const bool bGamePaused) override;
 	
 private:
+	// 이 Controller가 소유한 전투 출처와 태그 한 개만 반납한다.
+	void ClearPlayerCombat();
+
+	// 전투 출처가 삭제되거나 언로드되면 자신의 등록만 해제한다.
+	UFUNCTION()
+	void OnCombatSourceEnded(AActor* Source, EEndPlayReason::Type EndPlayReason);
+
+	TSet<TWeakObjectPtr<AActor>> CombatSources;
+	TWeakObjectPtr<UAbilitySystemComponent> CombatTagASC;
+	bool bOwnsCombatTag = false;
+
 	UPROPERTY(VisibleAnywhere, Category = "LM|QTE")
 	TObjectPtr<ULMQTEComponent> QTEComponent;
 

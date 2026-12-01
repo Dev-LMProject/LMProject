@@ -12,6 +12,7 @@
 #include "Engine/LatentActionManager.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMCharacter/LMPlayerCharacter.h"
+#include "LMPlayer/LMPlayerController.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISense_Sight.h"
@@ -302,6 +303,7 @@ void ALMCombatArea::BeginCombat()
     if (bEndingPlay || bResettingForRetry || bIsSight || !IsValid(TargetPlayer)) return;
 
     bIsSight = true;
+	RefreshPlayerCombat();
 	++CombatId;
 	AttackQueue.Reset();
 	const FVector EncounterPlayerPos = TargetPlayer->GetNavAgentLocation();
@@ -335,6 +337,7 @@ void ALMCombatArea::BeginCombat()
 void ALMCombatArea::EndCombat()
 {
 	bIsSight = false;
+	RefreshPlayerCombat();
 	TargetPlayer = nullptr;
 	AttackQueue.Reset();
 
@@ -346,6 +349,15 @@ void ALMCombatArea::EndCombat()
 		if (IsValid(Monster))
 			Monster->SetTargetPlayer(this, nullptr);
 	}
+}
+
+// 숨겨진 엘리트도 생존 명단에 포함하여 소형 웨이브 종료와 방 종료를 구분한다.
+void ALMCombatArea::RefreshPlayerCombat()
+{
+	ALMPlayerController* CombatController = IsValid(TargetPlayer) ? Cast<ALMPlayerController>(TargetPlayer->GetController()) : nullptr;
+	if (!CombatController) return;
+	const bool bHasLivingMonster = RegisteredMonsters.ContainsByPredicate([this](const ALMFieldMonsterCharacter* Monster) { return IsValid(Monster) && !Monster->IsActorBeingDestroyed() && Monster->GetCombatArea() == this && !Monster->IsDead(); });
+	CombatController->SetCombatActive(this, bIsSight && !bEndingPlay && bHasLivingMonster);
 }
 
 // 공격 접근과 저속 추적에 사용할 플레이어 위치를 읽는다.

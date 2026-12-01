@@ -244,6 +244,8 @@ void ALMFieldMonsterCharacter::HandleDamageApplied(float ActualDamage, bool _bIs
 
     // 공격 종료 콜백도 사망한 상태를 보도록 먼저 확정한다.
     bIsDead = true;
+    if (IsValid(CombatArea.Get()))
+        CombatArea->RefreshPlayerCombat();
     StopAttack();
 
     // 피격 제한을 풀기 전에 사망 태그를 적용한다.
@@ -281,6 +283,24 @@ void ALMFieldMonsterCharacter::HandleDamageApplied(float ActualDamage, bool _bIs
         DeadController->StopMovement();
         if (UBrainComponent* DeadBrain = DeadController->GetBrainComponent())
             DeadBrain->StopLogic(TEXT("Monster dead"));
+    }
+
+    /* 기존 사망 가드를 통과한 한 생명당 한 번만 요청한다.
+     * BP가 사망 자세를 바꾸기 전에 위치를 확정해 QTE 결정타와 일반 사망을 같이 처리한다. */
+    if (DeathEffect != ELMDeathEffect::None)
+    {
+        FTransform DeathTransform = GetActorTransform();
+        const USkeletalMeshComponent* EffectMesh = GetMesh();
+        if (EffectMesh && !DeathEffectSocket.IsNone() && EffectMesh->DoesSocketExist(DeathEffectSocket))
+            DeathTransform = EffectMesh->GetSocketTransform(DeathEffectSocket);
+
+        FGameplayCueParameters DeathCue;
+        DeathCue.Instigator = this;
+        DeathCue.EffectCauser = this;
+        DeathCue.SourceObject = this;
+        DeathCue.Location = DeathTransform.TransformPositionNoScale(DeathEffectOffset);
+        DeathCue.RawMagnitude = DeathEffectScale;
+        AbilitySystemComponent->ExecuteGameplayCue(LMGameplayTags::Cue_Combat_Death, DeathCue);
     }
 
     // 각 몬스터 BP가 기존 사망 모션을 기다린 뒤 물리를 시작하도록 알린다.
@@ -1160,6 +1180,12 @@ void ALMFieldMonsterCharacter::FinishReturn()
 void ALMFieldMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     bEndingPlay = true;
+    // 사망 없이 제거된 몬스터도 방의 생존 명단에서는 제외한다.
+    if (ALMCombatArea* LeavingArea = CombatArea.Get())
+    {
+        UnregisterCombatArea(LeavingArea);
+        LeavingArea->RefreshPlayerCombat();
+    }
     bSceneFight = false;
     bEliteFightRules = false;
     ScenePlayer.Reset();
@@ -1222,9 +1248,13 @@ void ALMFieldMonsterCharacter::SetEliteFightRules(bool _bEliteFightRules)
     bEliteFightRules = _bEliteFightRules;
 }
 
-// 일반 엘리트 150과 이벤트 엘리트 250을 같은 DA에서 명시적으로 구분한다.
+// 같은 타격 데이터와 몽타주를 공유해도 몬스터별 기본 피해와 이벤트 피해를 구분한다.
 float ALMFieldMonsterCharacter::GetAttackDamage(const ULMAttackData* AttackData) const
 {
+    // 목록 밖의 공격까지 바꾸지 않아 소형 몬스터와 기존 전용 공격을 보존한다.
+    if (IsValid(AttackData) && BasicAttackData.Contains(AttackData))
+        return bEliteFightRules && EventAttackDamage > 0 ? EventAttackDamage : BasicAttackDamage;
+
     if (bEliteFightRules && IsValid(AttackData) && AttackData->EventDamage != 0.0f)
         return AttackData->EventDamage;
     return Super::GetAttackDamage(AttackData);

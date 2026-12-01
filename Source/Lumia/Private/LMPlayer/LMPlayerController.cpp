@@ -30,6 +30,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "LMCharacter/LMBaseCharacter.h"
 #include "LMCharacter/LMBossMonsterCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPuzzle/LMCubeRoomPuzzle.h"
@@ -46,6 +47,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
+
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
 #include "Camera/CameraShakeBase.h"
@@ -62,6 +64,85 @@ namespace
 	static_assert(GetCombatSlowRate(0.35f, 1.0f) == 0.35f);
 	static_assert(GetCombatSlowRate(1.0f, 0.03f) == 0.03f);
 	static_assert(GetCombatSlowRate(1.0f, 1.0f) == 1.0f);
+}
+
+// 중복 통보는 무시하고 활성 출처가 처음 생기거나 마지막으로 없어질 때만 태그를 바꾼다.
+void ALMPlayerController::SetCombatActive(AActor* Source, bool bActive)
+{
+	if (!Source || (bActive && (bIsEndingPlay || !IsValid(Source) || Source->IsActorBeingDestroyed() || Source->GetWorld() != GetWorld())))
+		return;
+	if (bActive)
+	{
+		CombatSources.Add(Source);
+		Source->OnEndPlay.AddUniqueDynamic(this, &ThisClass::OnCombatSourceEnded);
+	}
+	else
+	{
+		CombatSources.Remove(Source);
+		Source->OnEndPlay.RemoveDynamic(this, &ThisClass::OnCombatSourceEnded);
+	}
+	for (auto SourceIt = CombatSources.CreateIterator(); SourceIt; ++SourceIt)
+		if (!SourceIt->IsValid())
+			SourceIt.RemoveCurrent();
+	const bool bHasCombat = !CombatSources.IsEmpty();
+	if (bHasCombat == bOwnsCombatTag) return;
+	if (bHasCombat)
+	{
+		ALMPlayerState* CombatPlayerState = GetPlayerState<ALMPlayerState>();
+		CombatTagASC = CombatPlayerState ? CombatPlayerState->GetAbilitySystemComponent() : nullptr;
+		if (!CombatTagASC.IsValid()) return;
+		bOwnsCombatTag = true;
+		CombatTagASC->AddLooseGameplayTag(LMGameplayTags::State_Combat);
+	}
+	else
+	{
+		bOwnsCombatTag = false;
+		if (CombatTagASC.IsValid())
+			CombatTagASC->RemoveLooseGameplayTag(LMGameplayTags::State_Combat);
+		CombatTagASC.Reset();
+	}
+}
+
+// 파괴된 전투 액터 때문에 플레이어가 영구 전투 상태에 남지 않게 한다.
+void ALMPlayerController::OnCombatSourceEnded(AActor* Source, EEndPlayReason::Type EndPlayReason)
+{
+	SetCombatActive(Source, false);
+}
+
+// QTE 종료 처리 중에도 입력 소유를 반납한 정확한 상태를 사용한다.
+bool ALMPlayerController::CanRegainHealth() const
+{
+	const ALMPlayerCameraManager* RegenView = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	return !bIsEndingPlay && IsValid(GetPawn()) && !IsPaused() && !bCinematicMode && !bHasQTEInputState && !(RegenView && RegenView->IsSequenceCameraActive());
+}
+
+// 기존 시네마틱 입력 동작을 유지하면서 회복 감시에 변경을 전달한다.
+void ALMPlayerController::SetCinematicMode(bool bInCinematicMode, bool bAffectsMovement, bool bAffectsTurning)
+{
+	Super::SetCinematicMode(bInCinematicMode, bAffectsMovement, bAffectsTurning);
+	OnRegenStateChanged.Broadcast();
+}
+
+// 같은 Controller로 새 몸체를 조종해도 이전 보스나 방의 전투를 이어받지 않는다.
+void ALMPlayerController::OnUnPossess()
+{
+	ClearPlayerCombat();
+	Super::OnUnPossess();
+	OnRegenStateChanged.Broadcast();
+}
+
+// 이미 끝난 출처의 알림과 이 Controller가 더한 태그만 제거한다.
+void ALMPlayerController::ClearPlayerCombat()
+{
+	for (const TWeakObjectPtr<AActor>& CombatSource : CombatSources)
+		if (CombatSource.IsValid())
+			CombatSource->OnEndPlay.RemoveDynamic(this, &ThisClass::OnCombatSourceEnded);
+	CombatSources.Reset();
+	const bool bHadCombatTag = bOwnsCombatTag;
+	bOwnsCombatTag = false;
+	if (bHadCombatTag && CombatTagASC.IsValid())
+		CombatTagASC->RemoveLooseGameplayTag(LMGameplayTags::State_Combat);
+	CombatTagASC.Reset();
 }
 
 // 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
@@ -156,6 +237,8 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// 종료 중 새 포커스 갱신이 실행되지 않도록 먼저 막는다.
 	bIsEndingPlay = true;
+	OnRegenStateChanged.Broadcast();
+	ClearPlayerCombat();
 	ClearCombatFeedback();
 	// 이 컨트롤러가 요청한 공용 번들만 해제하며 풀 반환은 Niagara가 맡는다.
 	if (CombatEffectLoad)
@@ -213,6 +296,38 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 	if (CombatEffects && CombatEffects->ParrySound.IsValid())
 		UGameplayStatics::PrimeSound(CombatEffects->ParrySound.Get());
+	if (CombatEffects && ((!CombatEffects->SmallDeath.IsNull() && !CombatEffects->SmallDeath.IsValid()) || (!CombatEffects->MiddleDeath.IsNull() && !CombatEffects->MiddleDeath.IsValid())))
+		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check death effects in the Combat bundle of %s."), *LoadedCombatEffectId.ToString());
+}
+
+// 사망 연출은 QTE에서도 표시하고 월드에 생성해 이후 시체 이동을 따라가지 않는다.
+void ALMPlayerController::PlayDeathEffect(const FGameplayCueParameters& Parameters)
+{
+	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects)
+		return;
+	const ALMFieldMonsterCharacter* DeadMonster = Cast<ALMFieldMonsterCharacter>(Parameters.SourceObject.Get());
+	if (!IsValid(DeadMonster) || !DeadMonster->IsDead() || DeadMonster->GetWorld() != GetWorld())
+		return;
+
+	// 로딩은 기존 Combat 번들에 맡겨 사망 순간 파일을 동기로 읽지 않는다.
+	UNiagaraSystem* DeathSystem = nullptr;
+	switch (DeadMonster->DeathEffect)
+	{
+	case ELMDeathEffect::Small:
+		DeathSystem = CombatEffects->SmallDeath.Get();
+		break;
+	case ELMDeathEffect::Middle:
+		DeathSystem = CombatEffects->MiddleDeath.Get();
+		break;
+	default:
+		return;
+	}
+	const float EffectScale = Parameters.RawMagnitude;
+	if (!DeathSystem || !FMath::IsFinite(EffectScale) || EffectScale <= 0.0f || Parameters.Location.ContainsNaN())
+		return;
+
+	// 단발 시스템이 끝나면 Niagara 풀이 회수하며 기존 사망 모션·충돌에는 관여하지 않는다.
+	UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, DeathSystem, Parameters.Location, FRotator::ZeroRotator, FVector(EffectScale), true, true, ENCPoolMethod::AutoRelease, true);
 }
 
 // 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.
@@ -1145,6 +1260,8 @@ bool ALMPlayerController::SetPause(bool bPause, FCanUnpause CanUnpauseDelegate)
 {
 	// 실제 일시정지 처리는 기존 엔진 함수에 맡기고 성공 여부를 받는다.
 	const bool bSucceeded = Super::SetPause(bPause, CanUnpauseDelegate);
+	if (bSucceeded)
+		OnRegenStateChanged.Broadcast();
 
 	// 일시정지 요청이 성공했을 때만 즉시 목록·선택·표식을 비운다.
 	if (bPause && bSucceeded)
@@ -1732,6 +1849,7 @@ bool ALMPlayerController::BeginQTEInput(bool bDrag, UUserWidget* Widget)
 		return false;
 
 	bHasQTEInputState = true;
+	OnRegenStateChanged.Broadcast();
 	bMouseCursorBeforeQTE = bShowMouseCursor;
 	bQTEChangedInputMode = bDrag;
 	// FlushPressedKeys는 새 QTE도 취소하므로 기존 능력 큐만 비운다.
@@ -1756,6 +1874,7 @@ void ALMPlayerController::EndQTEInput()
 	if (!bHasQTEInputState) return;
 	const bool bRestoreGameInput = bQTEChangedInputMode;
 	bHasQTEInputState = false;
+	OnRegenStateChanged.Broadcast();
 	bQTEChangedInputMode = false;
 	SetIgnoreMoveInput(false);
 	SetIgnoreLookInput(false);

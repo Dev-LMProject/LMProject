@@ -11,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
+#include "LMPlayer/LMPlayerController.h"
 #include "LMCombat/LMAttackAbility.h"
 #include "LMCombat/LMAttackData.h"
 #include "LMCombat/LMCombatAttributeSet.h"
@@ -138,6 +139,10 @@ void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepl
 					Brain->StopLogic(TEXT("Sigillum defeated"));
 			}
 			BossASC->AddLooseGameplayTag(LMGameplayTags::State_Dead);
+			// 1페이즈의 체력 소진에서는 교전을 유지하고 최종 사망에서만 해제한다.
+			if (EncounterPlayer.IsValid())
+				if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(EncounterPlayer->GetController()))
+					CombatController->SetCombatActive(this, false);
 			EndParryGroggy();
 			StopMelee(MeleeRun);
 			const FGameplayTagContainer AttackFilter(LMGameplayTags::Ability_Attack);
