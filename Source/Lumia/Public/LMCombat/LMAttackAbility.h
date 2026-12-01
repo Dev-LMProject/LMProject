@@ -50,6 +50,10 @@ public:
 	bool TryParryHit();
 
 protected:
+	// 패링에 성공한 순간 재생할 반격 섹션이다. 필요한 공격에만 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Attack|Parry")
+	FName ParrySuccessSection = NAME_None;
+
 	/** 능력을 실제로 수행하는 Avatar 캐릭터를 반환한다. */
 	UFUNCTION(BlueprintPure, Category="LM|Attack")
 	ACharacter* GetAttackCharacter() const;

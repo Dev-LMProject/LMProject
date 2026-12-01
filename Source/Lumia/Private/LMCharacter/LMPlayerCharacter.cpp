@@ -1272,6 +1272,21 @@ void ALMPlayerCharacter::RefreshMovementPolicyFromAbilities()
     ApplyResolvedMovementPolicy(Resolved);
 }
 
+// 적이 공격을 패링하면 공격을 중단하고 피격 몽타주만 재생한다.
+void ALMPlayerCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
+{
+    UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponent();
+    if (!PlayerASC || PlayerASC->GetAvatarActor() != this || !IsHostileTo(Parrier) || IsActorBeingDestroyed() || bPlayerDeathStarted || bAwakeningStarted)
+        return;
+
+    // 같은 공격이 다른 타격을 내지 않도록 피격 모션에 앞서 무기 판정을 닫는다.
+    if (const ULMAttackAbility* ParriedAttack = Cast<ULMAttackAbility>(PlayerASC->GetAnimatingAbility()))
+        PlayerASC->CancelAbilityHandle(ParriedAttack->GetCurrentAbilitySpecHandle());
+
+    if (ensureMsgf(IsValid(ParriedHitMontage.Get()), TEXT("%s: Assign ParriedHitMontage."), *GetName()))
+        PlayAnimMontage(ParriedHitMontage);
+}
+
 // 각성 보호가 확정된 타격은 제외하고, 사망 태그를 먼저 붙여 연속 피해와 입력을 차단한다.
 void ALMPlayerCharacter::HandlePlayerDamage(float ActualDamage, bool bHealthDepleted)
 {
