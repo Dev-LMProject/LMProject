@@ -323,6 +323,10 @@ bool ULMAttackAbility::TryParryHit()
 	bParryWindowUsed = true;
 	if (ALMPlayerState* ParryPlayer = Cast<ALMPlayerState>(ParryASC->GetOwnerActor()))
 		ParryPlayer->AddParryCharge();
+
+	// 반격을 지정한 공격은 현재 패링 창의 남은 시간만 건너뛴다.
+	if (!ParrySuccessSection.IsNone())
+		JumpAttackMontageSection(ParrySuccessSection);
 	return true;
 }
 

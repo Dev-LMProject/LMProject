@@ -33,7 +33,7 @@
 // 섹션을 건너뛰어도 이전 섹션에서 다음 공격의 이펙트를 미리 보여 주지 않는다.
 void FLMWeaponHitWindowState::SetEffectTime(float SectionStart, FFrameRate FrameRate, int32 LeadFrames)
 {
-    const float LeadSeconds = FrameRate.IsValid() ? static_cast<float>(FrameRate.AsInterval() * FMath::Clamp(LeadFrames, 1, 2)) : 0.0f;
+    const float LeadSeconds = FrameRate.IsValid() ? static_cast<float>(FrameRate.AsInterval() * FMath::Clamp(LeadFrames, 1, 12)) : 0.0f;
     // 프레임을 초로 바꿀 때의 반올림 오차로 선행 시점이 한 틱 밀리지 않게 한다.
     EffectTime = LeadSeconds > 0.0f ? FMath::Max(SectionStart, StartTime - LeadSeconds - UE_KINDA_SMALL_NUMBER) : StartTime;
 }

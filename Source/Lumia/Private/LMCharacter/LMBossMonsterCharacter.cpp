@@ -45,6 +45,7 @@ namespace
 ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 {
 	CombatTeam = ELMCombatTeam::Enemy;
+	GetCapsuleComponent()->PrimaryComponentTick.bStartWithTickEnabled = false;
 	static ConstructorHelpers::FClassFinder<ULMQTEWidget> PressWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTEPress"));
 	PhasePressWidget = PressWidget.Class;
 	// 검 대치는 점프와 같은 물리 키를 사용하고 공용 연타 위젯에 진행도를 표시한다.

@@ -199,6 +199,13 @@ public:
     /** 입력 취소 시 유예없이 이동 · 달리기 · 피벗을 정리한다. */
     void CancelMoveInput();
 protected:
+    // 공격이 패링되면 무기 판정을 닫고 피해 없이 피격 모션만 재생한다.
+    virtual void ReceiveParryReaction(ALMBaseCharacter* Parrier) override;
+
+    // 패링당한 공격에 사용할 피격 몽타주다.
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Damage")
+    TObjectPtr<UAnimMontage> ParriedHitMontage;
+
     // 기존 AbilitySet에서 부여한 피격 능력을 실제 피해 때만 실행한다.
     UPROPERTY(EditDefaultsOnly, Category = "LM|Damage")
     TSubclassOf<UGameplayAbility> HitReactAbility;
