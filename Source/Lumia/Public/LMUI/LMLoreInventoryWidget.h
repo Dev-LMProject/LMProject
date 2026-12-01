@@ -22,10 +22,13 @@ public:
 	// 빈 목록에서도 키보드로 닫을 수 있게 한다.
 	ULMLoreInventoryWidget(const FObjectInitializer& ObjectInitializer);
 
-	// WBP 연결을 확인하고 수집한 로어를 표시할 행을 채운다.
-	bool InitializeInventory();
+	// WBP 연결을 확인하고 지정된 카드가 선택된 수집 목록을 준비한다.
+	bool InitializeInventory(ULMLoreData* FirstLore = nullptr);
 
 protected:
+	// 화면 구성이 끝나면 처음 선택한 카드가 목록에 보이도록 스크롤한다.
+	virtual void NativeConstruct() override;
+
 	// 외부에서 인벤토리를 제거했을 때도 게임 입력을 복원한다.
 	virtual void NativeDestruct() override;
 

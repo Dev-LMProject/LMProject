@@ -117,7 +117,7 @@ public:
 	// 상호작용 대상의 로어 창을 열고 게임 입력과 월드를 일시정지한다.
 	bool OpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData);
 
-	// 본문 창 없이 카드를 보관하며 이미 보유한 원본도 처리 성공으로 반환한다.
+	// 획득할 카드를 인벤토리에서 바로 열고 화면 준비가 성공하면 보관한다.
 	bool CollectLoreCard(ULMLoreData* LoreData);
 
 	// 현재 필드 상세 창이나 인벤토리에서 보낸 닫기 요청만 처리한다.
@@ -344,7 +344,7 @@ private:
 	// 수집한 로어 목록을 기본 키로 연다.
 	void OpenLoreInventory();
 
-	// 필드에서는 대상의 로어를 열고 인자 없이 호출하면 수집 목록을 연다.
+	// 고정 장치는 단독 본문을 열고, 나머지는 지정한 카드가 선택된 수집 목록을 연다.
 	bool OpenLoreScreen(ULMInteractionComponent* LoreInteraction = nullptr, ULMLoreData* LoreData = nullptr);
 
 	// 요청이 유효한 동안에만 화면을 등록하고 로어 입력으로 전환한다.
