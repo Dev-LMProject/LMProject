@@ -68,12 +68,15 @@ bool ULMLoreInventoryWidget::InitializeInventory(ULMLoreData* FirstLore)
 	return !bIsClosingInventory;
 }
 
-// 실제 목록 위젯이 만들어진 뒤 방금 얻은 카드가 스크롤 밖에 숨지 않도록 한다.
+// 선택한 기록을 목록에 보이게 하고 카드와 목록 전체를 함께 페이드인한다.
 void ULMLoreInventoryWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	if (!bIsClosingInventory && LoreList && SelectedRow.IsValid())
 		LoreList->ScrollWidgetIntoView(SelectedRow.Get(), false);
+	// 닫기 페이드를 역재생하므로 열기와 닫기가 같은 위치와 투명도 곡선을 사용한다.
+	if (!bIsClosingInventory && IsValid(Close))
+		PlayAnimationReverse(Close);
 }
 
 // 동일한 카드 클래스는 재사용하여 목록 위치와 카드 틀을 유지한다.
@@ -118,12 +121,10 @@ void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWea
 void ULMLoreInventoryWidget::RequestCloseInventory()
 {
 	if (bIsClosingInventory) return;
-	// 연출 중 목록 전환과 반복 입력을 막고 카드의 열기 이동도 중단한다.
+	// 반복 입력과 목록 전환을 막고 열리는 중이면 현재 투명도에서 방향만 바꾼다.
 	bIsClosingInventory = true;
-	if (IsValid(ActiveDetail))
-		ActiveDetail->PauseOpenAnimation();
 	if (!IsInViewport()) return;
-	if (IsValid(Close) && PlayAnimation(Close).IsValid())
+	if (IsValid(Close) && PlayAnimationForward(Close).IsValid())
 		return;
 	// 애니메이션 연결이 빠져도 일시정지된 빈 화면이 남지 않게 한다.
 	CloseInventory();

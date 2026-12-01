@@ -30,9 +30,6 @@ public:
 	// 목록이 닫기 연출 도중 다른 기록을 열지 않게 한다.
 	bool IsClosingLore() const { return bIsClosingLore; }
 
-	// 닫기 페이드 중 카드가 처음 위치로 튀지 않도록 열기 연출을 현재 위치에 고정한다.
-	void PauseOpenAnimation();
-
 	// 화면을 제거하기 전에 로어 원본과 닫기 동작의 연결을 해제한다.
 	void ClearLore();
 
@@ -75,11 +72,11 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> PreviewMessage;
 
-	// WBP에 같은 이름으로 작성된 열기 애니메이션이다.
+	// 기존 이동은 재생하지 않고 디자이너가 지정한 마지막 배치만 적용한다.
 	UPROPERTY(Transient, meta = (BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Open;
 
-	// WBP에 같은 이름으로 작성된 닫기 애니메이션이다.
+	// 역재생하면 열리고 정방향으로 재생하면 닫히는 공통 페이드 애니메이션이다.
 	UPROPERTY(Transient, meta = (BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Close;
 
