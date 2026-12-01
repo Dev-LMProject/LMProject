@@ -10,6 +10,9 @@ class ULevelSequence;
 class ULevelSequencePlayer;
 class ULMPostProcessCameraModifier;
 
+// HUD가 카메라 연출의 첫 프레임 전에 숨겨지도록 재생 시작을 알린다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLMSequenceStartedDelegate, ULevelSequence*, Sequence);
+
 // 자연 종료와 중단을 구분하여 방 진행이 잘못 완료되지 않게 한다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLMSequenceEndedDelegate, ULevelSequence*, Sequence, bool, bFinished);
 
@@ -36,6 +39,9 @@ public:
 	// QTE 시작을 보낸 실제 재생기를 비교하고 일시정지할 때 사용한다.
 	UFUNCTION(BlueprintPure, Category = "LM|Camera")
 	ULevelSequencePlayer* GetActiveSequencePlayer() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "LM|Camera")
+	FLMSequenceStartedDelegate OnSequenceStarted;
 
 	UPROPERTY(BlueprintAssignable, Category = "LM|Camera")
 	FLMSequenceEndedDelegate OnSequenceEnded;
