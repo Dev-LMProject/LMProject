@@ -244,6 +244,8 @@ void ALMFieldMonsterCharacter::HandleDamageApplied(float ActualDamage, bool _bIs
 
     // 공격 종료 콜백도 사망한 상태를 보도록 먼저 확정한다.
     bIsDead = true;
+    if (IsValid(CombatArea.Get()))
+        CombatArea->RefreshPlayerCombat();
     StopAttack();
 
     // 피격 제한을 풀기 전에 사망 태그를 적용한다.
@@ -1160,6 +1162,12 @@ void ALMFieldMonsterCharacter::FinishReturn()
 void ALMFieldMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     bEndingPlay = true;
+    // 사망 없이 제거된 몬스터도 방의 생존 명단에서는 제외한다.
+    if (ALMCombatArea* LeavingArea = CombatArea.Get())
+    {
+        UnregisterCombatArea(LeavingArea);
+        LeavingArea->RefreshPlayerCombat();
+    }
     bSceneFight = false;
     bEliteFightRules = false;
     ScenePlayer.Reset();
