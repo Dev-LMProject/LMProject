@@ -21,8 +21,8 @@ public:
 	// 일시정지 중에도 ESC를 받을 수 있도록 포커스를 허용한다.
 	ULMLoreWidget(const FObjectInitializer& ObjectInitializer);
 
-	// 로어 원본과 닫기 연출이 끝나면 돌아갈 화면을 연결한다.
-	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed);
+	// 로어 원본과 종료 처리를 연결하고 필요하면 닫기 연출을 부모에게 맡긴다.
+	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed, FSimpleDelegate _OnCloseRequested = FSimpleDelegate());
 
 	// 열려 있는 카드에서 제목과 본문만 교체하며 같은 기록은 읽던 위치를 유지한다.
 	bool UpdateLore(ULMLoreData* _LoreData);
@@ -72,11 +72,11 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> PreviewMessage;
 
-	// WBP에 같은 이름으로 작성된 열기 애니메이션이다.
+	// 기존 이동은 재생하지 않고 디자이너가 지정한 마지막 배치만 적용한다.
 	UPROPERTY(Transient, meta = (BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Open;
 
-	// WBP에 같은 이름으로 작성된 닫기 애니메이션이다.
+	// 역재생하면 열리고 정방향으로 재생하면 닫히는 공통 페이드 애니메이션이다.
 	UPROPERTY(Transient, meta = (BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Close;
 
@@ -85,6 +85,7 @@ private:
 	TObjectPtr<ULMLoreData> LoreData;
 
 	FSimpleDelegate OnLoreClosed;
+	FSimpleDelegate OnCloseRequested;
 
 	// 닫기 연출 중 반복 입력으로 재생과 정리가 중복되지 않게 한다.
 	bool bIsClosingLore = false;
