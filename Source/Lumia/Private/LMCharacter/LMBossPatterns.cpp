@@ -8,6 +8,8 @@
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMBossAttackPattern.h"
 #include "LMCharacter/LMPlayerCharacter.h"
+#include "LMPlayer/LMPlayerController.h"
+#include "LMGameplayTags/LMGameplayTags.h"
 #include "LMCombat/LMAttackAbility.h"
 #include "NativeGameplayTags.h"
 #include "StateTreeEvents.h"
@@ -17,7 +19,13 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(BossUltimateReadyEvent, "LM.Event.Boss.UltimateRea
 // 조준에 쓰는 테스트 대상이 전투 박스에서 받은 원래 대상을 덮어쓰지 않게 한다.
 ALMPlayerCharacter* ALMBossMonsterCharacter::ResolveCombatTarget(ALMPlayerCharacter* Player, bool& bTrackPlayer)
 {
+	if (EncounterPlayer.IsValid() && EncounterPlayer.Get() != Player)
+		if (ALMPlayerController* OldPlayerController = Cast<ALMPlayerController>(EncounterPlayer->GetController()))
+			OldPlayerController->SetCombatActive(this, false);
 	EncounterPlayer = Player;
+	if (IsValid(Player))
+		if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(Player->GetController()))
+			CombatController->SetCombatActive(this, !BossASC || !BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead));
 	bTrackPlayer = !IsPatternTestMode() && !bInPhaseBreak && (!IsValid(Player) || Player->IsAliveForCombat());
 	return IsPatternTestMode() ? PatternTestPlayer.Get() : Player;
 }

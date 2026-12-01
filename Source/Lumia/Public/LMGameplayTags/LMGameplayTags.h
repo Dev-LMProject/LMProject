@@ -4,6 +4,8 @@
 
 namespace LMGameplayTags
 {
+	// 플레이어가 하나 이상의 진행 중 전투에 참여하고 있다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Combat);
 	// 실제 패링 성공 순간의 카메라와 소리다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Parry);
 	// 실제 타격창에 앞서 재생하는 공격자의 이펙트다.
