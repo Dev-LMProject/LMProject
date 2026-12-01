@@ -31,7 +31,7 @@ class LUMIA_API ULMScanComponent : public UActorComponent
 public:
 	// Sets default values for this component's properties
 	ULMScanComponent();
-	// Called every frame
+	// 시전 지점을 기준으로 스캔 대상을 찾고 화면 연출을 시작한다.
 	UFUNCTION(BlueprintCallable,Category="Scan")
 	bool StartScan();
 	UFUNCTION(BlueprintCallable, Category = "Scan")
@@ -54,7 +54,8 @@ protected:
 private:
 	bool bIsScanning = false;
 
-	TArray<AActor*> CollectScanTargets() const;
+	// 시전 지점 주위에서 스캔할 장치와 단서를 찾는다.
+	TArray<AActor*> CollectScanTargets(const FVector& ScanOrigin) const;
 	TArray<FLMScanMeshState> SavedMeshStates;
 
 	void HighlightActor(AActor* Target, int32 Stencil);
