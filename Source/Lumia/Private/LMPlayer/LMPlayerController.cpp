@@ -616,7 +616,7 @@ bool ALMPlayerController::OpenLoreWidget(ULMInteractionComponent* LoreInteractio
 	return true;
 }
 
-// 카드 획득은 화면 생성과 분리하고 새 기록에만 HUD 안내를 표시한다.
+// 획득할 카드를 선택한 인벤토리가 열린 뒤 수집을 확정한다.
 bool ALMPlayerController::CollectLoreCard(ULMLoreData* LoreData)
 {
 	// 재열람할 수 없는 카드나 종료 중인 플레이어는 원본 카드를 소비하지 않는다.
@@ -625,15 +625,13 @@ bool ALMPlayerController::CollectLoreCard(ULMLoreData* LoreData)
 		return false;
 	}
 	ULMLoreInventorySubsystem* Inventory = UGameInstance::GetSubsystem<ULMLoreInventorySubsystem>(GetGameInstance());
-	if (!Inventory) return false;
-
-	const bool bNewLore = Inventory->CollectLore(LoreData);
-	if (bNewLore && IsValid(UserHUD))
-	{
-		const FText LoreTitle = LoreData->Title.IsEmpty() ? NSLOCTEXT("LMLoreInventoryRow", "Untitled", "제목 없는 기록") : LoreData->Title;
-		UserHUD->ShowLorePickupNotice(LoreTitle);
-	}
-	// 다른 위치에 놓인 같은 카드도 중복 안내 없이 획득 처리를 마친다.
+	const ALMPlayerCameraManager* Camera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (!Inventory || bCinematicMode || (Camera && Camera->IsSequenceCameraActive()))
+		return false;
+	// 화면 준비에 실패하면 목록에 추가하거나 필드 카드를 소비하지 않는다.
+	if (!OpenLoreScreen(nullptr, LoreData)) return false;
+	Inventory->CollectLore(LoreData);
+	// 이미 가진 원본도 해당 내용을 열며 수집 목록에는 중복 등록하지 않는다.
 	return true;
 }
 
@@ -674,9 +672,10 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 {
 	const TWeakObjectPtr<ULMInteractionComponent> RequestedInteraction(LoreInteraction);
 	const TWeakObjectPtr<ULMLoreData> RequestedData(LoreData);
-	const bool bFromCard = LoreData != nullptr;
+	const bool bReadInPlace = LoreInteraction != nullptr;
+	const bool bHasLoreData = LoreData != nullptr;
 
-	UClass* ScreenClass = bFromCard ? LoreData->WidgetClass.Get() : LoreInventoryWidgetClass.Get();
+	UClass* ScreenClass = bReadInPlace ? LoreData->WidgetClass.Get() : LoreInventoryWidgetClass.Get();
 	if (!ScreenClass) return false;
 
 	// 생성 콜백에서도 카드가 제거되면 현재 요청을 취소할 수 있게 대상을 먼저 기록한다.
@@ -686,22 +685,23 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	// 생성 콜백에서 취소된 위젯도 같은 정리 경로에서 제거할 수 있게 보관한다.
 	ActiveLoreWidget = NewWidget.Get();
 
-	// 목록은 월드 액터 없이 열고, 필드에서는 카드의 종료와 데이터 소멸도 취소로 처리한다.
+	// 수집 화면은 카드 액터와 독립적이며, 고정 기록 장치만 대상의 수명도 확인한다.
 	const auto IsRequestValid = [&]()
 	{
 		return !bLoreCloseRequested && !bIsEndingPlay && !IsActorBeingDestroyed()
 			&& IsValid(NewWidget.Get()) && ActiveLoreWidget == NewWidget.Get() && NewWidget->GetOwningPlayer() == this
-			&& (!bFromCard || (RequestedInteraction.IsValid() && RequestedData.IsValid() && ActiveLoreInteraction == RequestedInteraction));
+			&& (!bHasLoreData || RequestedData.IsValid())
+			&& (!bReadInPlace || (RequestedInteraction.IsValid() && ActiveLoreInteraction == RequestedInteraction));
 	};
 	if (!IsRequestValid()) return false;
 
-	if (bFromCard)
+	if (bReadInPlace)
 	{
 		ULMLoreWidget* Detail = CastChecked<ULMLoreWidget>(NewWidget.Get());
 		if (!Detail->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())))
 			return false;
 	}
-	else if (!CastChecked<ULMLoreInventoryWidget>(NewWidget.Get())->InitializeInventory())
+	else if (!CastChecked<ULMLoreInventoryWidget>(NewWidget.Get())->InitializeInventory(RequestedData.Get()))
 		return false;
 
 	// 준비를 마친 위젯만 화면에 등록하고, 등록 중 취소되면 일시정지하지 않는다.
@@ -854,6 +854,9 @@ void ALMPlayerController::OnAbilityInputPressed(FGameplayTag InputTag)
 
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
 	{
+		// 쿨타임 중에 들어온 V키 입력만 HUD에 알린다.
+		if (UserHUD && InputTag == LMGameplayTags::InputTag_Scan)
+			UserHUD->ShowScanRetry();
 		ASC->AbilityInputTagPressed(InputTag);
 	}
 }

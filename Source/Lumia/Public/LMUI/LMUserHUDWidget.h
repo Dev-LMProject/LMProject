@@ -9,6 +9,8 @@ class ULMInteractionHUDWidget;
 class ALMPlayerState;
 class APawn;
 class UTextBlock;
+class UAbilitySystemComponent;
+struct FGameplayTag;
 
 // 기존 상호작용 목록을 유지하면서 선택 대상의 화면 표식도 표시한다.
 UCLASS(Abstract, Blueprintable)
@@ -30,6 +32,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "LM|Special")
     void RefreshSpecialGauge();
 
+    // 쿨타임 중 들어온 스캔 입력을 HUD에 표시한다.
+    void ShowScanRetry();
+
 protected:
     // 기존 HUD 생성이 끝나면 게이지 변경 및 플레이어 소유 알림을 연결한다.
     virtual void NativeConstruct() override;
@@ -41,7 +46,30 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category = "LM|Special")
     void UpdateSpecialGauge(bool bShowGauge, float ChargeRatio, bool bUnlocked, bool bFull, bool bCanPrepare);
 
+    // 게이지 진행률과 현재 밝기 효과를 스캔 위젯에 전달한다.
+    UFUNCTION(BlueprintImplementableEvent, Category = "LM|Scan")
+    void UpdateScanButton(float FillRatio, bool bCoolingDown, bool bShowReadyFlash, bool bShowRetryFlash);
+
 private:
+    // 현재 플레이어의 스캔 쿨타임 변경 알림을 연결한다.
+    void BindScanCooldown();
+
+    // HUD가 사라지거나 플레이어 연결이 바뀌면 알림과 타이머를 해제한다.
+    void UnbindScanCooldown();
+
+    // 스캔 태그가 추가되거나 사라지면 표시와 갱신 타이머를 조정한다.
+    void HandleScanCooldownChanged(const FGameplayTag ChangedTag, int32 TagCount);
+
+    // 실제 쿨타임과 짧은 밝기 효과를 읽어 현재 표시값을 보낸다.
+    void RefreshScanButton();
+
+    TWeakObjectPtr<UAbilitySystemComponent> ScanAbilitySystem;
+    FDelegateHandle ScanCooldownHandle;
+    FTimerHandle ScanRefreshTimer;
+    double ScanFlashEnd = 0.0;
+    double ScanRetryEnd = 0.0;
+    bool bScanCoolingDown = false;
+
     // 획득 안내만 숨겨 기존 HUD와 게임 입력을 유지한다.
     void HideLorePickupNotice();
 

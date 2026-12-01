@@ -331,7 +331,7 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
         return R;
     }
 
-	// 수집형 카드는 본문을 열지 않고 보관하며 기존 기록 장치는 직접 읽기를 유지한다.
+	// 수집형 카드는 목록과 본문을 함께 열고 기존 기록 장치는 직접 읽기를 유지한다.
 	if (IsValid(LoreData))
 	{
 		APawn* RequestPawn = Cast<APawn>(RequestActor);
@@ -348,6 +348,9 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
 				return R;
 			}
 
+			// 화면 생성 콜백에서 대상이 제거됐으면 이미 성공한 열람만 남긴다.
+			if (!IsValid(this) || bIsEndingPlay || IsBeingDestroyed() || !IsValid(TargetActor) || TargetActor->IsActorBeingDestroyed())
+				return R;
 			// 획득 중 액터를 파괴하지 않아 요청자의 후속 처리에서 참조를 유지한다.
 			TargetActor->SetActorHiddenInGame(true);
 			TargetActor->SetActorEnableCollision(false);
