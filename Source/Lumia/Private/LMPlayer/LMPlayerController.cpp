@@ -772,6 +772,9 @@ void ALMPlayerController::OnAbilityInputPressed(FGameplayTag InputTag)
 
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
 	{
+		// 쿨타임 중에 들어온 V키 입력만 HUD에 알린다.
+		if (UserHUD && InputTag == LMGameplayTags::InputTag_Scan)
+			UserHUD->ShowScanRetry();
 		ASC->AbilityInputTagPressed(InputTag);
 	}
 }

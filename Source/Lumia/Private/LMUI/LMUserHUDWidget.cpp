@@ -16,6 +16,9 @@
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include "AbilitySystemComponent.h"
+#include "GameplayEffect.h"
+#include "LMGameplayTags/LMGameplayTags.h"
 
 // BP의 기존 Construct가 끝난 뒤 표시값을 초기화한다.
 void ULMUserHUDWidget::NativeConstruct()
@@ -25,6 +28,7 @@ void ULMUserHUDWidget::NativeConstruct()
 	if (APlayerController* OwnerController = GetOwningPlayer())
 		OwnerController->OnPossessedPawnChanged.AddUniqueDynamic(this, &ThisClass::HandleGaugePawnChanged);
 	BindSpecialGauge();
+	BindScanCooldown();
 }
 
 // 사라지는 HUD를 향한 콜백을 제거하고 기존 파괴 처리를 이어간다.
@@ -36,7 +40,106 @@ void ULMUserHUDWidget::NativeDestruct()
 	if (APlayerController* OwnerController = GetOwningPlayer())
 		OwnerController->OnPossessedPawnChanged.RemoveDynamic(this, &ThisClass::HandleGaugePawnChanged);
 	UnbindSpecialGauge();
+	UnbindScanCooldown();
 	Super::NativeDestruct();
+}
+
+// 기존 PlayerState의 ASC에 연결하고 진행 중인 쿨타임도 즉시 표시한다.
+void ULMUserHUDWidget::BindScanCooldown()
+{
+	const APlayerController* OwnerController = GetOwningPlayer();
+	const ALMPlayerState* ScanPlayer = OwnerController ? OwnerController->GetPlayerState<ALMPlayerState>() : nullptr;
+	UAbilitySystemComponent* PlayerASC = ScanPlayer ? ScanPlayer->GetAbilitySystemComponent() : nullptr;
+	if (PlayerASC && ScanAbilitySystem.Get() == PlayerASC) return;
+
+	// 플레이어 상태가 바뀌면 이전 쿨타임과 효과를 함께 정리한다.
+	UnbindScanCooldown();
+	ScanAbilitySystem = PlayerASC;
+	if (PlayerASC)
+		ScanCooldownHandle = PlayerASC->RegisterGameplayTagEvent(LMGameplayTags::Cooldown_Scan).AddUObject(this, &ThisClass::HandleScanCooldownChanged);
+	RefreshScanButton();
+}
+
+// 스캔 HUD의 태그 구독과 타이머를 해제한다.
+void ULMUserHUDWidget::UnbindScanCooldown()
+{
+	// 이전 ASC와 월드 타이머가 HUD를 다시 호출하지 않도록 해제한다.
+	if (UAbilitySystemComponent* PlayerASC = ScanAbilitySystem.Get())
+		PlayerASC->RegisterGameplayTagEvent(LMGameplayTags::Cooldown_Scan).Remove(ScanCooldownHandle);
+	if (UWorld* ScanWorld = GetWorld())
+		ScanWorld->GetTimerManager().ClearTimer(ScanRefreshTimer);
+	ScanCooldownHandle.Reset();
+	ScanAbilitySystem.Reset();
+	ScanFlashEnd = 0.0;
+	ScanRetryEnd = 0.0;
+	bScanCoolingDown = false;
+}
+
+// 태그 변경 시 다음 주기까지 기다리지 않고 표시한다.
+void ULMUserHUDWidget::HandleScanCooldownChanged(const FGameplayTag ChangedTag, int32 TagCount)
+{
+	RefreshScanButton();
+}
+
+// 쿨타임 중 재입력이 들어오면 추가로 어두워지는 시간을 갱신한다.
+void ULMUserHUDWidget::ShowScanRetry()
+{
+	const UAbilitySystemComponent* PlayerASC = ScanAbilitySystem.Get();
+	const UWorld* ScanWorld = GetWorld();
+	if (!ScanWorld || !PlayerASC || !PlayerASC->HasMatchingGameplayTag(LMGameplayTags::Cooldown_Scan))
+		return;
+
+	// 스캔 입력은 기존 경로에서 처리하고 HUD의 밝기만 바꾼다.
+	ScanRetryEnd = ScanWorld->GetTimeSeconds() + 0.1;
+	RefreshScanButton();
+}
+
+// 스캔 효과의 실제 남은 시간을 진행률로 환산하고 UMG 표시를 갱신한다.
+void ULMUserHUDWidget::RefreshScanButton()
+{
+	UWorld* ScanWorld = GetWorld();
+	if (!ScanWorld) return;
+
+	const UAbilitySystemComponent* PlayerASC = ScanAbilitySystem.Get();
+	const bool bHasCooldown = PlayerASC && PlayerASC->HasMatchingGameplayTag(LMGameplayTags::Cooldown_Scan);
+	const double Now = ScanWorld->GetTimeSeconds();
+	float FillRatio = bHasCooldown ? 0.0f : 1.0f;
+
+	// 여러 효과가 같은 태그를 부여하면 가장 늦게 끝나는 효과에 게이지를 맞춘다.
+	if (bHasCooldown)
+	{
+		static const FGameplayEffectQuery ScanQuery = FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(FGameplayTagContainer(LMGameplayTags::Cooldown_Scan));
+		float LongestRemaining = -1.0f;
+		for (const TPair<float, float>& ScanTime : PlayerASC->GetActiveEffectsTimeRemainingAndDuration(ScanQuery))
+		{
+			if (ScanTime.Value <= 0.0f || ScanTime.Key <= LongestRemaining) continue;
+			LongestRemaining = ScanTime.Key;
+			FillRatio = FMath::Clamp(1.0f - ScanTime.Key / ScanTime.Value, 0.0f, 1.0f);
+		}
+		ScanFlashEnd = 0.0;
+	}
+	else if (bScanCoolingDown)
+	{
+		// 완료 효과가 쿨타임 중 재입력 효과보다 우선한다.
+		ScanFlashEnd = Now + 0.1;
+		ScanRetryEnd = 0.0;
+	}
+	bScanCoolingDown = bHasCooldown;
+	const bool bShowReadyFlash = Now < ScanFlashEnd;
+	const bool bShowRetryFlash = bHasCooldown && Now < ScanRetryEnd;
+
+	// 진행 중에만 주기적으로 갱신하고 평상시에는 태그 변경을 기다린다.
+	FTimerManager& ScanTimers = ScanWorld->GetTimerManager();
+	if (bHasCooldown || bShowReadyFlash)
+	{
+		if (!ScanTimers.IsTimerActive(ScanRefreshTimer))
+			ScanTimers.SetTimer(ScanRefreshTimer, this, &ThisClass::RefreshScanButton, 1.0f / 60.0f, true);
+	}
+	else
+	{
+		ScanTimers.ClearTimer(ScanRefreshTimer);
+	}
+	UpdateScanButton(FillRatio, bHasCooldown, bShowReadyFlash, bShowRetryFlash);
 }
 
 // 카드 제목은 기록 원본에서 받고 별도 창이나 일시정지 없이 안내한다.
@@ -82,6 +185,7 @@ void ULMUserHUDWidget::UnbindSpecialGauge()
 void ULMUserHUDWidget::HandleGaugePawnChanged(APawn* OldPawn, APawn* NewPawn)
 {
 	BindSpecialGauge();
+	BindScanCooldown();
 }
 
 // 게임 수치 판정은 PlayerState에 두고 UI에는 표시값만 전달한다.
