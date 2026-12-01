@@ -29,6 +29,7 @@ class ULMLoreData;
 class ULMLoreInventoryWidget;
 class ULMAbilitySystemComponent;
 class UGameplayAbility;
+class UCameraShakeBase;
 class ULMCubePanel;
 
 class ACameraActor;
@@ -50,6 +51,9 @@ class LUMIA_API ALMPlayerController : public APlayerController
 public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
+
+	// 메뉴·장면 전환 전에 이 컨트롤러가 시작한 타격 셰이크만 정리한다.
+	void ClearCombatFeedback();
 
 	// Cue가 지정한 시점에 공격 소켓에서 이펙트나 소리 한 가지만 재생한다.
 	void PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters);
@@ -201,7 +205,9 @@ protected:
 	// 요청 수명과 월드 종료 정리를 현재 컨트롤러가 소유한다.
 	TSharedPtr<FStreamableHandle> CombatEffectLoad;
 	FPrimaryAssetId LoadedCombatEffectId;
-	double NextCriticalShakeTime = 0.0;
+	TWeakObjectPtr<UCameraShakeBase> HitShakeInstance;
+	double NextHitShakeTime = 0.0;
+	bool bLastHitShakeCritical = false;
 
 	// 로드 실패는 전투 계산에 영향을 주지 않고 원인만 알린다.
 	void FinishLoadingCombatEffects();

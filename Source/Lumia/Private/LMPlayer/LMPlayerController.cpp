@@ -49,6 +49,7 @@
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
 #include "Camera/CameraShakeBase.h"
+#include "HAL/PlatformTime.h"
 
 // 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
 ALMPlayerController::ALMPlayerController()
@@ -142,6 +143,7 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// 종료 중 새 포커스 갱신이 실행되지 않도록 먼저 막는다.
 	bIsEndingPlay = true;
+	ClearCombatFeedback();
 	// 이 컨트롤러가 요청한 공용 번들만 해제하며 풀 반환은 Niagara가 맡는다.
 	if (CombatEffectLoad)
 		CombatEffectLoad->CancelHandle();
@@ -194,11 +196,11 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 {
 	if (bIsEndingPlay) return;
 	CombatEffects = UAssetManager::Get().GetPrimaryAssetObject<ULMCombatEffectData>(LoadedCombatEffectId);
-	if (!CombatEffects || !CombatEffects->NormalHit.IsValid() || !CombatEffects->CriticalHit.IsValid() || !CombatEffects->MonsterStrike.IsValid() || !CombatEffects->CriticalShake.IsValid())
+	if (!CombatEffects || !CombatEffects->NormalHit.IsValid() || !CombatEffects->CriticalHit.IsValid() || !CombatEffects->MonsterStrike.IsValid() || !CombatEffects->CriticalShake.IsValid() || (!CombatEffects->NormalShake.IsNull() && !CombatEffects->NormalShake.IsValid()))
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 }
 
-// 실제 피해 접점에서 보스 전용 또는 공용 이펙트 하나를 표시하고 치명타 셰이크를 더한다.
+// 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.
 void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 {
 	if (bIsEndingPlay || Result.ActualDamage <= 0 || Result.bSceneDamage || !IsLocalPlayerController())
@@ -234,13 +236,39 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 			HitEffect->Activate(true);
 		}
 	}
-	// 다수 적을 동시에 맞혀도 짧은 간격에 셰이크가 겹치지 않게 한다.
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (bStrongHit && CombatEffects && PlayerCameraManager && Now >= NextCriticalShakeTime && CombatEffects->CriticalShake.IsValid())
+	// 허공·피해 0은 위에서 제외한다. 적에게 맞은 경우에는 공격 성공 셰이크를 재생하지 않는다.
+	if (!Result.bPlayerAttack || Result.Source.Get() != GetPawn() || !CombatEffects || !PlayerCameraManager)
+		return;
+	const bool bNormalShakeAllowed = CombatEffects->NormalShakeAttacks.ContainsByPredicate([&Result](const TSoftObjectPtr<ULMAttackData>& HitAttack) { return HitAttack.Get() && HitAttack.Get() == Result.AttackData.Get(); });
+	UClass* const HitShakeClass = bStrongHit ? CombatEffects->CriticalShake.Get() : (bNormalShakeAllowed ? CombatEffects->NormalShake.Get() : nullptr);
+	if (!HitShakeClass) return;
+
+	// 같은 순간의 일반→치명 승격만 허용하고, 치명타 진동을 뒤늦은 일반 적중으로 덮지 않는다.
+	const double HitTime = FPlatformTime::Seconds();
+	if (HitTime < NextHitShakeTime && !(bStrongHit && !bLastHitShakeCritical))
+		return;
+	if (UCameraShakeBase* PlayingHitShake = HitShakeInstance.Get())
 	{
-		NextCriticalShakeTime = Now + 0.1;
-		PlayerCameraManager->StartCameraShake(CombatEffects->CriticalShake.Get(), 1.0f);
+		if (PlayingHitShake->IsActive() && bLastHitShakeCritical && !bStrongHit)
+			return;
+		PlayerCameraManager->StopCameraShake(PlayingHitShake, true);
 	}
+	HitShakeInstance = PlayerCameraManager->StartCameraShake(HitShakeClass, 1.0f, ECameraShakePlaySpace::CameraLocal);
+	if (HitShakeInstance.IsValid())
+	{
+		NextHitShakeTime = HitTime + 0.1;
+		bLastHitShakeCritical = bStrongHit;
+	}
+}
+
+// 타격이 소유한 효과만 종료해 큐브·시네마틱 자체의 셰이크는 보존한다.
+void ALMPlayerController::ClearCombatFeedback()
+{
+	if (PlayerCameraManager && HitShakeInstance.IsValid())
+		PlayerCameraManager->StopCameraShake(HitShakeInstance.Get(), true);
+	HitShakeInstance.Reset();
+	NextHitShakeTime = 0.0;
+	bLastHitShakeCritical = false;
 }
 
 // 공격 이펙트는 선행 Cue에서, 공격음은 실제 타격 시작 Cue에서만 재생한다.
@@ -818,6 +846,7 @@ void ALMPlayerController::PostProcessInput(const float DeltaTime, const bool bGa
 // 입력이 중단되는 UI 전환에서 능력 입력과 이전 포커스 표시를 정리한다.
 void ALMPlayerController::CancelAbilityInput()
 {
+	ClearCombatFeedback();
 	ClearFocus();
 
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
@@ -875,6 +904,7 @@ bool ALMPlayerController::SetPause(bool bPause, FCanUnpause CanUnpauseDelegate)
 	// 일시정지 요청이 성공했을 때만 즉시 목록·선택·표식을 비운다.
 	if (bPause && bSucceeded)
 	{
+		ClearCombatFeedback();
 		QTEComponent->ResetInputState();
 		ClearFocus();
 	}
