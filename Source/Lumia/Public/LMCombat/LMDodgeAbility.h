@@ -6,6 +6,7 @@
 
 class UAnimInstance;
 class UAnimMontage;
+class ALMPlayerController;
 struct FBranchingPointNotifyPayload;
 
 // 플레이어와 AI가 같은 회피 판정과 몽타주 종료 규칙을 사용한다.
@@ -31,6 +32,15 @@ public:
     virtual void CancelAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateCancelAbility) override;
 
 protected:
+
+    // 전체 월드와 플레이어가 함께 느려지는 배율이며 1이면 슬로를 사용하지 않는다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge|Slow Motion", meta = (ClampMin = "0.05", ClampMax = "1.0"))
+    float DodgeSlowRate = 0.35f;
+
+    // 느려진 몽타주 시간이 아닌 실제 초 단위의 최대 지속 시간이다. 0이면 사용하지 않는다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge|Slow Motion", meta = (ClampMin = "0.0", ClampMax = "1.0", Units = "s"))
+    float DodgeSlowSeconds = 0.3f;
+
     // 이번 회피를 준비하고 자식 BP의 활성화 이벤트를 실행한다.
     virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 
@@ -63,8 +73,12 @@ private:
     // 피해 판정을 닫고 구독했던 애니메이션 인스턴스에서 알림을 해제한다.
     void StopDodgeJudgment();
 
+    // Recovery와 모든 종료 경로에서 이번 실행의 슬로 요청만 회수한다.
+    void StopDodgeSlow();
+
     ELMDodgeState DodgeState = ELMDodgeState::Stopped;
     TWeakObjectPtr<UAnimInstance> DodgeAnim;
+    TWeakObjectPtr<ALMPlayerController> DodgeSlowController;
     int32 DodgeMontageInstanceID = INDEX_NONE;
     bool bCanFinishOnMove = false;
 };
