@@ -146,6 +146,9 @@ bool ALMPlayerCameraManager::StartCameraEffect(ULevelSequence* Sequence, TSubcla
 	const bool bStarted = IsValid(ActiveSequencePlayer) || IsValid(ActiveCameraShake);
 	if (ActiveSequencePlayer)
 	{
+		// HUD가 첫 프레임 전에 숨겨지도록 알리고, 알림 중 연출이 중단되면 재생하지 않는다.
+		OnSequenceStarted.Broadcast(Sequence);
+		if (!IsValid(ActiveSequencePlayer)) return false;
 		ActiveSequencePlayer->Play();
 	}
 	return bStarted;
