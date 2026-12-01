@@ -23,6 +23,13 @@ namespace
 	const FName BladeClashGate(*BladeClashMarker);
 }
 
+// 전환 연출에서 보스에 붙은 플레이어를 향해 보스가 계속 회전하는 것을 막는다.
+void ALMBossMonsterCharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
+{
+	if (bInPhaseBreak) return;
+	Super::FaceRotation(NewControlRotation, DeltaTime);
+}
+
 // 첫 체력 소진 시 공격과 길찾기를 잠그고 실제 전투에 들어온 플레이어의 전환 연출을 준비한다.
 void ALMBossMonsterCharacter::BeginPhaseBreak()
 {

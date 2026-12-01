@@ -11,6 +11,7 @@
 struct FLMBossAttackPattern;
 struct FStreamableHandle;
 class UAbilitySystemComponent;
+class ALMBossMonsterCharacter;
 class ALMPlayerCameraManager;
 class ALMPlayerCharacter;
 class ULevelSequence;
@@ -46,6 +47,9 @@ struct LUMIA_API FLMBossPhaseInputResult
 // 보스의 근접 공격 실행이 끝나면 실행 번호와 성공 여부를 알린다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLMOnBossMeleeFinished, int64, Run, bool, bSucceeded);
 
+// 최종 사망 처리가 끝나면 사망한 보스를 알린다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLMOnBossDied, ALMBossMonsterCharacter*, Boss);
+
 // StateTree가 시작한 근접 공격 한 번의 진행 상태다.
 UENUM(BlueprintType)
 enum class ELMBossMonsterMeleeResult : uint8
@@ -64,6 +68,9 @@ class LUMIA_API ALMBossMonsterCharacter : public ALMBaseCharacter
 public:
 	// 시길룸의 전투 컴포넌트와 기본 진영을 설정한다.
 	ALMBossMonsterCharacter();
+
+	// 페이즈 전환 중 보스 몸체에 컨트롤러 회전을 적용하지 않는다.
+	virtual void FaceRotation(FRotator NewControlRotation, float DeltaTime = 0.0f) override;
 
 	// 보스 그로기의 남은 시간도 느려진 애니메이션 속도에 맞춘다.
 	virtual void SetParryTimeScale(float TimeScale) override;
@@ -134,6 +141,10 @@ public:
 	// 이번 공격을 기다리는 BP 태스크에 종료 결과를 전달한다.
 	UPROPERTY(BlueprintAssignable, Category = "LM|Boss")
 	FLMOnBossMeleeFinished OnMeleeFinished;
+
+	// 타겟과 AI 빙의를 해제한 뒤 후속 처리를 시작할 수 있게 알린다.
+	UPROPERTY(BlueprintAssignable, Category = "LM|Boss")
+	FLMOnBossDied OnBossDied;
 
 	// 능력 부여가 끝나면 BP에서 트리 시작 조건을 다시 확인할 수 있게 알린다.
 	UFUNCTION(BlueprintImplementableEvent, Category = "LM|Boss")
@@ -212,7 +223,7 @@ private:
 	UPROPERTY(Transient)
 	FLMAbilitySetGrantedHandles GrantedAttacks;
 
-	// 유효한 일반 피해를 받은 대기·이동 중의 보스에만 피격 포즈를 요청한다.
+	// 피격 반응과 체력 소진에 따른 페이즈 전환 또는 사망을 처리한다.
 	void OnBossDamaged(float ActualDamage, bool bHealthDepleted);
 
 	// 세 번째 패링은 QTE가 끝난 시점부터 성공한 노트 수만큼 그로기를 연장한다.

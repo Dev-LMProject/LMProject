@@ -9,6 +9,7 @@
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMCharacter/LMPlayerCharacter.h"
 #include "LMPlayer/LMPlayerController.h"
@@ -116,12 +117,16 @@ bool ALMBossMonsterCharacter::TrySetApproachSpeed(bool bChase)
 	return true;
 }
 
-// 실제 HP가 감소했을 때만 ABP의 짧은 피격 전환을 요청한다. 공격 중 발생한 타격은 보관하지 않는다.
+// 실제 피해에 반응하고 체력 소진 시 페이즈를 전환하거나 최종 사망을 처리한다.
 void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepleted)
 {
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (bHealthDepleted)
 	{
+		// 사망 처리 중 다시 호출되더라도 이벤트를 중복 발행하지 않는다.
+		if (BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
+			return;
+
 		// 첫 체력은 페이즈 전환, 두 번째 체력은 사망으로 처리한다.
 		if (Anim)
 			Anim->ClearTransitionEvents(BossHitEvent);
@@ -131,24 +136,38 @@ void ALMBossMonsterCharacter::OnBossDamaged(float ActualDamage, bool bHealthDepl
 		SelectedAttack = nullptr;
 		if (bInPhaseTwo)
 		{
-			// 마지막 체력에서만 사망을 확정해 공격과 이동을 멈추고 ABP에 마지막 자세를 넘긴다.
+			// 태스크와 능력을 끝내는 콜백이 새 전투 동작을 시작하지 못하도록 사망을 먼저 확정한다.
 			bCombatReady = false;
-			if (const AAIController* AI = Cast<AAIController>(GetController()))
-			{
-				if (UBrainComponent* Brain = AI->FindComponentByClass<UBrainComponent>())
-					Brain->StopLogic(TEXT("Sigillum defeated"));
-			}
 			BossASC->AddLooseGameplayTag(LMGameplayTags::State_Dead);
-			// 1페이즈의 체력 소진에서는 교전을 유지하고 최종 사망에서만 해제한다.
-			if (EncounterPlayer.IsValid())
-				if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(EncounterPlayer->GetController()))
-					CombatController->SetCombatActive(this, false);
+			if (AAIController* BossController = Cast<AAIController>(GetController()))
+			{
+				if (UBrainComponent* Brain = BossController->FindComponentByClass<UBrainComponent>())
+					Brain->StopLogic(TEXT("Sigillum defeated"));
+				BossController->StopMovement();
+			}
 			EndParryGroggy();
 			StopMelee(MeleeRun);
 			const FGameplayTagContainer AttackFilter(LMGameplayTags::Ability_Attack);
 			BossASC->CancelAbilities(&AttackFilter);
 			GetCharacterMovement()->StopMovementImmediately();
 			GetCharacterMovement()->DisableMovement();
+
+			// 공격이 정리된 뒤 전투 및 미리보기 대상을 비우고 AI 빙의를 해제한다.
+			EncounterPlayer.Reset();
+			PatternTestPlayer.Reset();
+			if (AAIController* BossController = Cast<AAIController>(GetController()))
+			{
+				BossController->ClearFocus(EAIFocusPriority::Gameplay);
+				BossController->UnPossess();
+			}
+
+			// 플레이어의 전투 상태에서 이 보스를 빼고 현재 포커스 후보를 즉시 갱신한다.
+			if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+			{
+				CombatController->SetCombatActive(this, false);
+				CombatController->OnFocusFrame.Broadcast();
+			}
+			OnBossDied.Broadcast(this);
 		}
 		else
 		{
