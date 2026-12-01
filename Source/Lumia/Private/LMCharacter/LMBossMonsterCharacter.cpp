@@ -202,7 +202,7 @@ void ALMBossMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 		ContinueThirdParry(RhythmPlayer);
 		return;
 	}
-	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration);
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ALMBossMonsterCharacter::EndParryGroggy, GroggyDuration / FMath::Max(CustomTimeDilation, 0.0001f));
 }
 
 // 연출이 돌려준 보스에 그로기 포즈를 다시 요청하고 기존 기절 태그의 해제만 예약한다.
@@ -211,7 +211,18 @@ void ALMBossMonsterCharacter::HoldParryRhythmGroggy(int32 SuccessfulNotes)
 	const float Duration = GetParryRhythmGroggySeconds(SuccessfulNotes);
 	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
 		Anim->RequestTransitionEvent(BossParriedEvent, Duration, ETransitionRequestQueueMode::Shared, ETransitionRequestOverwriteMode::Overwrite);
-	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ThisClass::EndParryGroggy, Duration);
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ThisClass::EndParryGroggy, Duration / FMath::Max(CustomTimeDilation, 0.0001f));
+}
+
+// 월드 타이머와 보스 몸체의 서로 다른 시계를 배율 변경 순간에 맞춘다.
+void ALMBossMonsterCharacter::SetParryTimeScale(float TimeScale)
+{
+	if (!FMath::IsFinite(TimeScale) || TimeScale <= 0.0f) return;
+	const float Remaining = GetWorldTimerManager().GetTimerRemaining(GroggyTimer);
+	const float PreviousRate = CustomTimeDilation;
+	Super::SetParryTimeScale(TimeScale);
+	if (bParryGroggy && Remaining > 0.0f && FMath::IsFinite(PreviousRate) && PreviousRate > 0.0f && IsAliveForCombat())
+		GetWorldTimerManager().SetTimer(GroggyTimer, this, &ThisClass::EndParryGroggy, FMath::Max(Remaining * PreviousRate / TimeScale, 0.0001f));
 }
 
 // 태그 카운트 하나만 반납하여 다른 시스템이 소유한 기절은 유지한다.

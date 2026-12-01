@@ -2,6 +2,7 @@
 
 namespace LMGameplayTags
 {
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Parry, "GameplayCue.LM.Combat.Parry", "실제 패링 성공의 카메라와 소리");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Attack, "GameplayCue.LM.Combat.Attack", "타격별 선행 공격 이펙트");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_AttackSound, "GameplayCue.LM.Combat.AttackSound", "타격 시작 시 공격음");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Scan, "GameplayCue.LM.Scan", "스캔 시작음");

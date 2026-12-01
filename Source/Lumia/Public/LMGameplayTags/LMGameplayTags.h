@@ -4,6 +4,8 @@
 
 namespace LMGameplayTags
 {
+	// 실제 패링 성공 순간의 카메라와 소리다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Parry);
 	// 실제 타격창에 앞서 재생하는 공격자의 이펙트다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Attack);
 	// 타격창 시작 시 재생하는 공격음이다.
