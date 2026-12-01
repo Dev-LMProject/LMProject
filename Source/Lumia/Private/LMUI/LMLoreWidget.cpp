@@ -17,8 +17,8 @@ ULMLoreWidget::ULMLoreWidget(const FObjectInitializer& ObjectInitializer) : Supe
 	SetIsFocusable(true);
 }
 
-// 창을 표시하기 전에 필수 연결을 확인하고 원본과 닫기 동작을 보관한다.
-bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed)
+// 필수 연결을 확인하고 단독 열람과 부모 화면의 닫기 동작을 구분한다.
+bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed, FSimpleDelegate _OnCloseRequested)
 {
 	// 필수 위젯이나 원본이 빠진 경우 빈 창을 표시한 채 일시정지하지 않는다.
 	if (!IsValid(_LoreData) || !_OnLoreClosed.IsBound() || !IsValid(WidgetTree) || !IsValid(TitleText) || !IsValid(CloseButton) || !IsValid(MessageScroll) || !IsValid(MessageList) || !IsValid(PreviewSender) || !IsValid(PreviewMessage))
@@ -28,6 +28,7 @@ bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLo
 
 	LoreData = _LoreData;
 	OnLoreClosed = MoveTemp(_OnLoreClosed);
+	OnCloseRequested = MoveTemp(_OnCloseRequested);
 
 	// BP가 부모 이벤트를 호출하지 않아도 C++에서 닫기 연출의 종료를 받는다.
 	if (IsValid(Close) && !CloseDoneHandle.IsValid())
@@ -58,6 +59,7 @@ void ULMLoreWidget::ClearLore()
 
 	LoreData = nullptr;
 	OnLoreClosed.Unbind();
+	OnCloseRequested.Unbind();
 	bIsClosingLore = false;
 }
 
@@ -66,10 +68,18 @@ void ULMLoreWidget::RequestClose()
 {
 	if (!IsValid(LoreData) || bIsClosingLore) return;
 
+	// 인벤토리 안에서는 카드만 따로 움직이지 않고 부모 화면이 함께 사라지게 한다.
+	if (OnCloseRequested.IsBound())
+	{
+		// 닫기 콜백이 이 카드를 제거해도 실행 중인 델리게이트는 유지한다.
+		FSimpleDelegate CloseRequest = OnCloseRequested;
+		CloseRequest.Execute();
+		return;
+	}
+
 	// 연출 중 반복된 닫기 요청을 막고 열기 연출과 속성 제어가 겹치지 않게 한다.
 	bIsClosingLore = true;
-	if (IsValid(Open) && IsAnimationPlaying(Open))
-		StopAnimation(Open);
+	PauseOpenAnimation();
 
 	// 중지 콜백에서 화면이 이미 정리됐다면 닫기 연출을 다시 시작하지 않는다.
 	if (!IsValid(LoreData) || !bIsClosingLore) return;
@@ -81,6 +91,13 @@ void ULMLoreWidget::RequestClose()
 
 	// 애니메이션이 없거나 재생을 시작하지 못해도 게임이 멈춘 채 남지 않는다.
 	FinishLoreClose();
+}
+
+// Stop은 시작 위치로 되돌리므로 현재 화면을 유지하는 Pause를 사용한다.
+void ULMLoreWidget::PauseOpenAnimation()
+{
+	if (IsValid(Open) && IsAnimationPlaying(Open))
+		PauseAnimation(Open);
 }
 
 // 버튼 입력과 DA 내용을 연결한 뒤 열기 애니메이션을 재생한다.

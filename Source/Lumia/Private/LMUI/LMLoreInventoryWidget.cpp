@@ -1,5 +1,7 @@
 #include "LMUI/LMLoreInventoryWidget.h"
 
+#include "Animation/WidgetAnimation.h"
+#include "Animation/WidgetAnimationState.h"
 #include "Components/Button.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
@@ -61,6 +63,8 @@ bool ULMLoreInventoryWidget::InitializeInventory(ULMLoreData* FirstLore)
 	// 기록이 있으면 원래 카드의 닫기 버튼을 쓰고 빈 목록에만 별도 닫기를 남긴다.
 	CloseButton->SetVisibility(IsValid(ActiveDetail) ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	CloseButton->OnClicked.AddUniqueDynamic(this, &ThisClass::RequestCloseInventory);
+	if (IsValid(Close) && !CloseDoneHandle.IsValid())
+		CloseDoneHandle = OnAnimationFinishedPlaying().AddUObject(this, &ThisClass::OnCloseAnimationFinished);
 	return !bIsClosingInventory;
 }
 
@@ -91,7 +95,7 @@ void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWea
 	{
 		// 다른 외형을 쓰는 기록은 새 카드의 준비가 성공한 뒤 기존 카드를 교체한다.
 		const TStrongObjectPtr<ULMLoreWidget> NextDetail(CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass));
-		if (bIsClosingInventory || !IsValid(NextDetail.Get()) || !NextDetail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseInventory)))
+		if (bIsClosingInventory || !IsValid(NextDetail.Get()) || !NextDetail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseInventory), FSimpleDelegate::CreateUObject(this, &ThisClass::RequestCloseInventory)))
 			return;
 		// 제거될 카드의 Destruct가 기록함 전체를 닫지 않도록 먼저 연결을 해제한다.
 		if (IsValid(ActiveDetail))
@@ -110,13 +114,25 @@ void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWea
 		SelectedRow->SetSelected(true);
 }
 
-// 목록의 닫기 버튼과 ESC가 기존 카드의 닫기 연출을 함께 사용한다.
+// 카드의 Close 버튼과 ESC가 기록함 전체의 페이드를 함께 사용한다.
 void ULMLoreInventoryWidget::RequestCloseInventory()
 {
 	if (bIsClosingInventory) return;
+	// 연출 중 목록 전환과 반복 입력을 막고 카드의 열기 이동도 중단한다.
+	bIsClosingInventory = true;
 	if (IsValid(ActiveDetail))
-		ActiveDetail->RequestClose();
-	else
+		ActiveDetail->PauseOpenAnimation();
+	if (!IsInViewport()) return;
+	if (IsValid(Close) && PlayAnimation(Close).IsValid())
+		return;
+	// 애니메이션 연결이 빠져도 일시정지된 빈 화면이 남지 않게 한다.
+	CloseInventory();
+}
+
+// 다른 애니메이션 종료는 무시하고 Close 완료에서만 컨트롤러를 정리한다.
+void ULMLoreInventoryWidget::OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnimation)
+{
+	if (bIsClosingInventory && FinishedAnimation.GetAnimation() == Close)
 		CloseInventory();
 }
 
@@ -133,6 +149,11 @@ void ULMLoreInventoryWidget::NativeDestruct()
 {
 	// 자식 카드의 제거 콜백이 닫기 요청을 중복 전송하지 않도록 끊는다.
 	bIsClosingInventory = true;
+	if (CloseDoneHandle.IsValid())
+	{
+		OnAnimationFinishedPlaying().Remove(CloseDoneHandle);
+		CloseDoneHandle.Reset();
+	}
 	if (IsValid(ActiveDetail))
 		ActiveDetail->ClearLore();
 	ActiveDetail = nullptr;

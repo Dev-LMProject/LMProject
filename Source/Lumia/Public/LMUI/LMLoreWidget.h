@@ -21,14 +21,17 @@ public:
 	// 일시정지 중에도 ESC를 받을 수 있도록 포커스를 허용한다.
 	ULMLoreWidget(const FObjectInitializer& ObjectInitializer);
 
-	// 로어 원본과 닫기 연출이 끝나면 돌아갈 화면을 연결한다.
-	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed);
+	// 로어 원본과 종료 처리를 연결하고 필요하면 닫기 연출을 부모에게 맡긴다.
+	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed, FSimpleDelegate _OnCloseRequested = FSimpleDelegate());
 
 	// 열려 있는 카드에서 제목과 본문만 교체하며 같은 기록은 읽던 위치를 유지한다.
 	bool UpdateLore(ULMLoreData* _LoreData);
 
 	// 목록이 닫기 연출 도중 다른 기록을 열지 않게 한다.
 	bool IsClosingLore() const { return bIsClosingLore; }
+
+	// 닫기 페이드 중 카드가 처음 위치로 튀지 않도록 열기 연출을 현재 위치에 고정한다.
+	void PauseOpenAnimation();
 
 	// 화면을 제거하기 전에 로어 원본과 닫기 동작의 연결을 해제한다.
 	void ClearLore();
@@ -85,6 +88,7 @@ private:
 	TObjectPtr<ULMLoreData> LoreData;
 
 	FSimpleDelegate OnLoreClosed;
+	FSimpleDelegate OnCloseRequested;
 
 	// 닫기 연출 중 반복 입력으로 재생과 정리가 중복되지 않게 한다.
 	bool bIsClosingLore = false;
