@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCombat/LMCombatEffectData.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LMFieldMonsterCharacter.generated.h"
@@ -78,6 +79,21 @@ public:
 	// ASC 준비 여부와 구분하여 확정된 사망 상태를 반환한다.
 	// 준비되지 않은 몬스터를 사망한 몬스터로 취급하지 않는다.
 	FORCEINLINE bool IsDead() const{return bIsDead;}
+
+	// 효과 파일은 공용 DA에서 관리하고 각 몬스터 BP는 종류와 배치만 지정한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects")
+	ELMDeathEffect DeathEffect = ELMDeathEffect::None;
+
+	// 몸통 본 또는 소켓을 지정하며 비어 있거나 없으면 액터 중심을 사용한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects")
+	FName DeathEffectSocket = NAME_None;
+
+	// 소켓 방향을 기준으로 더할 거리이며 메시 크기로 거리를 중복 확대하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects", meta = (Units = "cm"))
+	FVector DeathEffectOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death|Effects", meta = (ClampMin = "0.01", ClampMax = "5.0"))
+	float DeathEffectScale = 1.0f;
 
 	// 충돌을 정리한 뒤 캐릭터 BP에 사망 후 처리를 한 번 전달한다.
 	UFUNCTION(BlueprintImplementableEvent, Category = "LM|Death")

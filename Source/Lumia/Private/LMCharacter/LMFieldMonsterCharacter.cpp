@@ -285,6 +285,24 @@ void ALMFieldMonsterCharacter::HandleDamageApplied(float ActualDamage, bool _bIs
             DeadBrain->StopLogic(TEXT("Monster dead"));
     }
 
+    /* 기존 사망 가드를 통과한 한 생명당 한 번만 요청한다.
+     * BP가 사망 자세를 바꾸기 전에 위치를 확정해 QTE 결정타와 일반 사망을 같이 처리한다. */
+    if (DeathEffect != ELMDeathEffect::None)
+    {
+        FTransform DeathTransform = GetActorTransform();
+        const USkeletalMeshComponent* EffectMesh = GetMesh();
+        if (EffectMesh && !DeathEffectSocket.IsNone() && EffectMesh->DoesSocketExist(DeathEffectSocket))
+            DeathTransform = EffectMesh->GetSocketTransform(DeathEffectSocket);
+
+        FGameplayCueParameters DeathCue;
+        DeathCue.Instigator = this;
+        DeathCue.EffectCauser = this;
+        DeathCue.SourceObject = this;
+        DeathCue.Location = DeathTransform.TransformPositionNoScale(DeathEffectOffset);
+        DeathCue.RawMagnitude = DeathEffectScale;
+        AbilitySystemComponent->ExecuteGameplayCue(LMGameplayTags::Cue_Combat_Death, DeathCue);
+    }
+
     // 각 몬스터 BP가 기존 사망 모션을 기다린 뒤 물리를 시작하도록 알린다.
     OnDeathStarted();
 }
