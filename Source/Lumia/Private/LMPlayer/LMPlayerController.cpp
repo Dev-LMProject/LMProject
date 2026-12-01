@@ -261,9 +261,63 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 	}
 }
 
-// 타격이 소유한 효과만 종료해 큐브·시네마틱 자체의 셰이크는 보존한다.
+// 성공 모션이 재생된 로컬 플레이어의 회피만 짧은 전체 슬로를 요청할 수 있다.
+bool ALMPlayerController::BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds)
+{
+	const ALMPlayerCameraManager* SlowCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (bIsEndingPlay || !IsLocalPlayerController() || !GetWorld() || !IsValid(GetPawn()) || !IsValid(_DodgeSlowOwner) || !_DodgeSlowOwner->IsActive() || _DodgeSlowOwner->GetAvatarActorFromActorInfo() != GetPawn() || _DodgeSlowMontageID == INDEX_NONE)
+		return false;
+	if (IsPaused() || bCinematicMode || (SlowCamera && SlowCamera->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE() || DodgeSlowMontageID != INDEX_NONE)
+		return false;
+	if (!FMath::IsFinite(SlowRate) || !FMath::IsFinite(SlowSeconds) || SlowRate < 0.05f || SlowRate >= 1.0f || SlowSeconds <= 0.0f || SlowSeconds > 1.0f)
+		return false;
+
+	PreviousDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	if (!FMath::IsFinite(PreviousDodgeTimeRate) || PreviousDodgeTimeRate <= 0.0f)
+		return false;
+	DodgeSlowOwner = _DodgeSlowOwner;
+	DodgeSlowPawn = GetPawn();
+	DodgeSlowMontageID = _DodgeSlowMontageID;
+	DodgeSlowEndTime = FPlatformTime::Seconds() + SlowSeconds;
+	UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate * SlowRate);
+	AppliedDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	return true;
+}
+
+// 이전 몽타주의 늦은 종료가 다음 회피의 슬로를 지우지 못하게 한다.
+void ALMPlayerController::EndDodgeSlow(const UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID)
+{
+	if (DodgeSlowOwner.Get() == _DodgeSlowOwner && DodgeSlowMontageID == _DodgeSlowMontageID)
+		StopDodgeSlow();
+}
+
+// 다른 연출이 시간 배율을 바꿨다면 그 값을 덮지 않고 자기 요청만 정리한다.
+void ALMPlayerController::StopDodgeSlow()
+{
+	if (DodgeSlowMontageID == INDEX_NONE) return;
+	DodgeSlowMontageID = INDEX_NONE;
+	DodgeSlowOwner.Reset();
+	DodgeSlowPawn.Reset();
+	DodgeSlowEndTime = 0.0;
+	if (GetWorld() && FMath::IsNearlyEqual(UGameplayStatics::GetGlobalTimeDilation(this), AppliedDodgeTimeRate))
+		UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate);
+}
+
+// 타이머도 느려지는 문제를 피하도록 활성 요청에만 실제 시간 상한을 적용한다.
+void ALMPlayerController::UpdateDodgeSlow()
+{
+	if (DodgeSlowMontageID == INDEX_NONE) return;
+	const UGameplayAbility* SlowAbility = DodgeSlowOwner.Get();
+	const ALMPlayerCameraManager* SlowCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	const ULMAbilitySystemComponent* SlowASC = GetLMAbilitySystemComponent();
+	if (!SlowAbility || !SlowAbility->IsActive() || !DodgeSlowPawn.IsValid() || DodgeSlowPawn.Get() != GetPawn() || SlowAbility->GetAvatarActorFromActorInfo() != GetPawn() || FPlatformTime::Seconds() >= DodgeSlowEndTime || IsPaused() || bCinematicMode || (SlowCamera && SlowCamera->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE() || (SlowASC && SlowASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead)))
+		StopDodgeSlow();
+}
+
+// 타격과 회피가 소유한 효과만 종료해 큐브·시네마틱 자체의 셰이크는 보존한다.
 void ALMPlayerController::ClearCombatFeedback()
 {
+	StopDodgeSlow();
 	if (PlayerCameraManager && HitShakeInstance.IsValid())
 		PlayerCameraManager->StopCameraShake(HitShakeInstance.Get(), true);
 	HitShakeInstance.Reset();
@@ -834,6 +888,7 @@ void ALMPlayerController::OnAbilityInputCanceled(FGameplayTag InputTag)
 /** 이번 프레임에 수집된 능력 입력 ASC에서 처리한다. */
 void ALMPlayerController::PostProcessInput(const float DeltaTime, const bool bGamePaused)
 {
+	UpdateDodgeSlow();
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
 	{
 		ASC->ProcessAbilityInput(bGamePaused);
