@@ -65,6 +65,9 @@ public:
 	// 시길룸의 전투 컴포넌트와 기본 진영을 설정한다.
 	ALMBossMonsterCharacter();
 
+	// 보스 그로기의 남은 시간도 느려진 애니메이션 속도에 맞춘다.
+	virtual void SetParryTimeScale(float TimeScale) override;
+
 	// 이동 가능한 보스에 StateTree가 선택한 보행 또는 추격 속도를 적용한다.
 	bool TrySetApproachSpeed(bool bChase);
 

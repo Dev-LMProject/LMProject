@@ -7,6 +7,7 @@
 class UNiagaraSystem;
 class UCameraShakeBase;
 class ULMAttackData;
+class USoundBase;
 
 // 전투 시작 시 함께 준비할 공용 연출만 묶으며 개체별 전투 상태를 보관하지 않는다.
 UCLASS(BlueprintType)
@@ -33,6 +34,37 @@ public:
 	// 실제 피해가 난 일반 공격에 사용할 좌우 셰이크다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
 	TSoftClassPtr<UCameraShakeBase> NormalShake;
+
+	// 실제 패링 성공에만 사용하는 소리와 대각선 진동을 시작 전에 준비한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Parry", meta = (AssetBundles = "Combat"))
+	TSoftObjectPtr<USoundBase> ParrySound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Parry", meta = (AssetBundles = "Combat"))
+	TSoftClassPtr<UCameraShakeBase> ParryShake;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.0", ClampMax = "2.0"))
+	float ParrySoundVolume = 0.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.01", ClampMax = "1.0"))
+	float ParryStopRate = 0.03f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.0", ClampMax = "0.15", Units = "s"))
+	float ParryStopSeconds = 0.05f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.05", ClampMax = "1.0"))
+	float ParrySlowRate = 0.35f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.0", ClampMax = "1.0", Units = "s"))
+	float ParrySlowSeconds = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.0", ClampMax = "12.0", Units = "deg"))
+	float ParryZoom = 5.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.05", ClampMax = "0.6", Units = "s"))
+	float ParryCameraSeconds = 0.30f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Parry", meta = (ClampMin = "0.0", ClampMax = "12.0", Units = "deg"))
+	float ParryAimAngle = 6.0f;
 
 	// 여기에 지정한 공격 데이터만 일반 셰이크를 사용하며 치명타는 기존 공통 규칙을 따른다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))

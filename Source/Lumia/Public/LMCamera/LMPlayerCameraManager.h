@@ -58,6 +58,12 @@ public:
 	/** 이 매니저의 시퀀스 연출이 아직 정리되지 않았는지 반환한다. */
 	bool IsSequenceCameraActive() const;
 
+	// 현재 플레이 카메라에 패링 대상의 줌과 작은 방향 보정을 잠깐 더한다.
+	void StartParryView(AActor* Target, float _ParryZoom, float _ParryViewSeconds, float _ParryAimAngle);
+
+	// 기본 줌·락온 값을 건드리지 않고 패링이 더한 보정만 제거한다.
+	void StopParryView();
+
 	/** 단독 재생한 카메라 흔들림의 자연 종료를 처리한다. */
 	virtual void UpdateCamera(float DeltaTime) override;
 	
@@ -65,10 +71,17 @@ public:
 	virtual void ProcessViewRotation(float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot) override;
 
 protected:
+	// 매번 계산된 기본 시점에 연출을 더하므로 이동 후에도 현재 정상 시점으로 돌아온다.
+	virtual void ApplyCameraModifiers(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 	/** 월드 종료 시 런타임 재생기와 종료 알림을 정리한다. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	TWeakObjectPtr<AActor> ParryViewTarget;
+	double ParryViewStartTime = 0.0;
+	float ParryZoom = 0.0f;
+	float ParryViewSeconds = 0.30f;
+	float ParryAimAngle = 0.0f;
 	// 기존 카메라 효과와 액터 바인딩 연출의 공통 생성 경로다.
 	bool StartCameraEffect(ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale, const TMap<FName, AActor*>& Bindings);
 
