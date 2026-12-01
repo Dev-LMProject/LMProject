@@ -29,6 +29,7 @@ class ULMLoreData;
 class ULMLoreInventoryWidget;
 class ULMAbilitySystemComponent;
 class UGameplayAbility;
+class UCameraShakeBase;
 class ULMCubePanel;
 
 class ACameraActor;
@@ -50,6 +51,15 @@ class LUMIA_API ALMPlayerController : public APlayerController
 public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
+
+	// 로컬 회피의 한 실행만 전역 시간 배율을 잠시 소유한다.
+	bool BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds);
+
+	// 같은 회피 실행의 종료만 현재 슬로를 해제한다.
+	void EndDodgeSlow(const UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID);
+
+	// 메뉴·장면 전환 전에 이 컨트롤러가 시작한 슬로와 타격 셰이크만 정리한다.
+	void ClearCombatFeedback();
 
 	// Cue가 지정한 시점에 공격 소켓에서 이펙트나 소리 한 가지만 재생한다.
 	void PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters);
@@ -201,7 +211,22 @@ protected:
 	// 요청 수명과 월드 종료 정리를 현재 컨트롤러가 소유한다.
 	TSharedPtr<FStreamableHandle> CombatEffectLoad;
 	FPrimaryAssetId LoadedCombatEffectId;
-	double NextCriticalShakeTime = 0.0;
+	TWeakObjectPtr<UCameraShakeBase> HitShakeInstance;
+	double NextHitShakeTime = 0.0;
+	bool bLastHitShakeCritical = false;
+
+	TWeakObjectPtr<UGameplayAbility> DodgeSlowOwner;
+	TWeakObjectPtr<APawn> DodgeSlowPawn;
+	int32 DodgeSlowMontageID = INDEX_NONE;
+	double DodgeSlowEndTime = 0.0;
+	float PreviousDodgeTimeRate = 1.0f;
+	float AppliedDodgeTimeRate = 1.0f;
+
+	// 소유 요청을 먼저 비운 뒤 자신이 적용했던 시간 배율만 되돌린다.
+	void StopDodgeSlow();
+
+	// 기존 입력 프레임에서 활성 슬로의 실제 시간과 소유자 수명만 확인한다.
+	void UpdateDodgeSlow();
 
 	// 로드 실패는 전투 계산에 영향을 주지 않고 원인만 알린다.
 	void FinishLoadingCombatEffects();

@@ -97,6 +97,12 @@ bool ALMPlayerCameraManager::StartCameraEffect(ULevelSequence* Sequence, TSubcla
 		}
 	}
 
+	// 회피의 시간 배율과 타격 진동이 새 시네마틱의 첫 프레임에 남지 않게 한다.
+	if (Sequence)
+	{
+		if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(PCOwner))
+			CombatController->ClearCombatFeedback();
+	}
 	StopCameraEffect();
 
 	if (Sequence)

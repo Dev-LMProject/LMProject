@@ -37,9 +37,13 @@ bool ULMScanComponent::StartScan()
 		return false;
 	}
 
+	// 판정과 파동이 같은 곳에서 시작하도록 시전 위치를 한 번만 읽는다.
+	const FVector ScanOrigin = OwnerPawn->GetActorLocation();
+	if (ScanOrigin.ContainsNaN()) return false;
+
 	StopScan();
-	const TArray<AActor*> Targets = CollectScanTargets();
-	if (!PostProcessModifier->StartScanPostProcess(ScanStencilValue))
+	const TArray<AActor*> Targets = CollectScanTargets(ScanOrigin);
+	if (!PostProcessModifier->StartScanPostProcess(ScanStencilValue, ScanOrigin, ScanRadius))
 	{
 		return false;
 	}
@@ -117,7 +121,7 @@ void ULMScanComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 
 // 상호작용 센서, 밟기 영역, 아직 부술 수 있는 본체를 같은 반경에서 찾는다.
-TArray<AActor*> ULMScanComponent::CollectScanTargets() const
+TArray<AActor*> ULMScanComponent::CollectScanTargets(const FVector& ScanOrigin) const
 {
 	TArray<AActor*> Targets;
 
@@ -128,9 +132,6 @@ TArray<AActor*> ULMScanComponent::CollectScanTargets() const
 	{
 		return Targets;
 	}
-	
-	const FVector ScanOrigin = OwnerActor->GetActorLocation();
-	
 	
 	FCollisionObjectQueryParams ObjectParams;
 	ObjectParams.AddObjectTypesToQuery(ECC_GameTraceChannel2);

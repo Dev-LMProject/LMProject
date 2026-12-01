@@ -6,6 +6,7 @@
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "GameFramework/Pawn.h"
 #include "LMGameplayTags/LMGameplayTags.h"
+#include "LMPlayer/LMPlayerController.h"
 
 namespace LMDodge
 {
@@ -122,6 +123,13 @@ bool ULMDodgeAbility::TryAvoidDamage()
             // 일반 대시의 마무리와 판정 창이 겹쳐도 성공 시퀀스는 자기 마무리까지 재생한다.
             bCanFinishOnMove = false;
             MontageJumpToSection(SuccessSection);
+
+            // AI의 회피는 전역 시간을 바꾸지 않으며 성공 섹션으로 실제 전환한 실행만 요청한다.
+            const FGameplayAbilityActorInfo* SlowActorInfo = GetCurrentActorInfo();
+            ALMPlayerController* SlowController = SlowActorInfo ? Cast<ALMPlayerController>(SlowActorInfo->PlayerController.Get()) : nullptr;
+            const FAnimMontageInstance* SuccessInstance = Anim->GetMontageInstanceForID(DodgeMontageInstanceID);
+            if (SlowController && IsActive() && !bIsAbilityEnding && SuccessInstance && SuccessInstance->GetCurrentSection() == SuccessSection && SlowController->BeginDodgeSlow(this, DodgeMontageInstanceID, DodgeSlowRate, DodgeSlowSeconds))
+                DodgeSlowController = SlowController;
         }
     }
     return true;
@@ -131,7 +139,10 @@ bool ULMDodgeAbility::TryAvoidDamage()
 void ULMDodgeAbility::HandleDodgeNotify(FName NotifyName, const FBranchingPointNotifyPayload& Payload)
 {
     if (NotifyName == LMDodge::Recovery && DodgeMontageInstanceID != INDEX_NONE && DodgeMontageInstanceID == Payload.MontageInstanceID && Payload.SequenceAsset == GetCurrentMontage())
+    {
         bCanFinishOnMove = true;
+        StopDodgeSlow();
+    }
 }
 
 // 포즈가 블렌드 아웃되는 동안에도 이번 입력으로 캐릭터를 움직일 수 있게 한다.
@@ -159,6 +170,7 @@ void ULMDodgeAbility::HandleMontageStarted(UAnimMontage* StartedMontage)
 // 이번 실행의 판정을 닫고 자신이 받던 시작 알림을 해제한다.
 void ULMDodgeAbility::StopDodgeJudgment()
 {
+    StopDodgeSlow();
     // 같은 GA가 다시 사용될 때 이전 몽타주의 End를 받아들이지 않는다.
     DodgeState = ELMDodgeState::Stopped;
     DodgeMontageInstanceID = INDEX_NONE;
@@ -169,6 +181,14 @@ void ULMDodgeAbility::StopDodgeJudgment()
         BoundDodgeAnim->OnPlayMontageNotifyBegin.RemoveDynamic(this, &ThisClass::HandleDodgeNotify);
     }
     DodgeAnim.Reset();
+}
+
+// 시작 당시 컨트롤러와 몽타주 ID를 사용해 몸체가 교체돼도 자기 요청만 해제한다.
+void ULMDodgeAbility::StopDodgeSlow()
+{
+    if (ALMPlayerController* SlowController = DodgeSlowController.Get())
+        SlowController->EndDodgeSlow(this, DodgeMontageInstanceID);
+    DodgeSlowController.Reset();
 }
 
 // 외부 취소가 접수되면 엔진이 종료를 마치기 전에 보호를 해제한다.

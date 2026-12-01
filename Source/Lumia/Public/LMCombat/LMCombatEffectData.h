@@ -6,6 +6,7 @@
 
 class UNiagaraSystem;
 class UCameraShakeBase;
+class ULMAttackData;
 
 // 전투 시작 시 함께 준비할 공용 연출만 묶으며 개체별 전투 상태를 보관하지 않는다.
 UCLASS(BlueprintType)
@@ -28,6 +29,14 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
 	TSoftClassPtr<UCameraShakeBase> CriticalShake;
+
+	// 실제 피해가 난 일반 공격에 사용할 좌우 셰이크다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
+	TSoftClassPtr<UCameraShakeBase> NormalShake;
+
+	// 여기에 지정한 공격 데이터만 일반 셰이크를 사용하며 치명타는 기존 공통 규칙을 따른다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
+	TArray<TSoftObjectPtr<ULMAttackData>> NormalShakeAttacks;
 
 	// 프로젝트 원본 효과의 크기와 색을 재생할 때마다 다시 설정한다.
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Effects", meta = (ClampMin = "0.01", ClampMax = "5.0"))

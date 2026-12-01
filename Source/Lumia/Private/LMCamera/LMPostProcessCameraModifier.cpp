@@ -15,12 +15,13 @@ ULMPostProcessCameraModifier::ULMPostProcessCameraModifier()
 	ScanMaterial = DefaultScanMaterial.Object;
 }
 
-bool ULMPostProcessCameraModifier::StartScanPostProcess(int32 StencilValue)
+// 이번 스캔의 시전 위치와 범위를 카메라 후처리에 적용한다.
+bool ULMPostProcessCameraModifier::StartScanPostProcess(int32 StencilValue, FVector ScanOrigin, float ScanRadius)
 {
 	const APlayerController* PlayerController = IsValid(CameraOwner.Get())
 		? CameraOwner->GetOwningPlayerController() : nullptr;
 	if (!IsValid(PlayerController) || !PlayerController->IsLocalController() ||
-		StencilValue < 1 || StencilValue > 255)
+		StencilValue < 1 || StencilValue > 255 || ScanOrigin.ContainsNaN() || !FMath::IsFinite(ScanRadius) || ScanRadius < 0.0f)
 	{
 		return false;
 	}
@@ -41,6 +42,9 @@ bool ULMPostProcessCameraModifier::StartScanPostProcess(int32 StencilValue)
 		return false;
 	}
 
+	// 시전 위치는 고정하고 파동의 진행은 GA가 갱신하는 ScanAlpha를 따른다.
+	ScanMID->SetVectorParameterValue(TEXT("ScanOrigin"), FLinearColor(ScanOrigin));
+	ScanMID->SetScalarParameterValue(TEXT("ScanMaxRadius"), ScanRadius);
 	ScanMID->SetScalarParameterValue(TEXT("ScanStencilValue"), static_cast<float>(StencilValue));
 	ScanMID->SetScalarParameterValue(TEXT("ScanAlpha"), 1.0f);
 	ActivePostProcessSettings.AddBlendable(ScanMID.Get(), 1.0f);
