@@ -1222,9 +1222,13 @@ void ALMFieldMonsterCharacter::SetEliteFightRules(bool _bEliteFightRules)
     bEliteFightRules = _bEliteFightRules;
 }
 
-// 일반 엘리트 150과 이벤트 엘리트 250을 같은 DA에서 명시적으로 구분한다.
+// 같은 타격 데이터와 몽타주를 공유해도 몬스터별 기본 피해와 이벤트 피해를 구분한다.
 float ALMFieldMonsterCharacter::GetAttackDamage(const ULMAttackData* AttackData) const
 {
+    // 목록 밖의 공격까지 바꾸지 않아 소형 몬스터와 기존 전용 공격을 보존한다.
+    if (IsValid(AttackData) && BasicAttackData.Contains(AttackData))
+        return bEliteFightRules && EventAttackDamage > 0 ? EventAttackDamage : BasicAttackDamage;
+
     if (bEliteFightRules && IsValid(AttackData) && AttackData->EventDamage != 0.0f)
         return AttackData->EventDamage;
     return Super::GetAttackDamage(AttackData);
