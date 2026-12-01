@@ -30,6 +30,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "LMCharacter/LMBaseCharacter.h"
 #include "LMCharacter/LMBossMonsterCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPuzzle/LMCubeRoomPuzzle.h"
@@ -295,6 +296,38 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 	if (CombatEffects && CombatEffects->ParrySound.IsValid())
 		UGameplayStatics::PrimeSound(CombatEffects->ParrySound.Get());
+	if (CombatEffects && ((!CombatEffects->SmallDeath.IsNull() && !CombatEffects->SmallDeath.IsValid()) || (!CombatEffects->MiddleDeath.IsNull() && !CombatEffects->MiddleDeath.IsValid())))
+		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check death effects in the Combat bundle of %s."), *LoadedCombatEffectId.ToString());
+}
+
+// 사망 연출은 QTE에서도 표시하고 월드에 생성해 이후 시체 이동을 따라가지 않는다.
+void ALMPlayerController::PlayDeathEffect(const FGameplayCueParameters& Parameters)
+{
+	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects)
+		return;
+	const ALMFieldMonsterCharacter* DeadMonster = Cast<ALMFieldMonsterCharacter>(Parameters.SourceObject.Get());
+	if (!IsValid(DeadMonster) || !DeadMonster->IsDead() || DeadMonster->GetWorld() != GetWorld())
+		return;
+
+	// 로딩은 기존 Combat 번들에 맡겨 사망 순간 파일을 동기로 읽지 않는다.
+	UNiagaraSystem* DeathSystem = nullptr;
+	switch (DeadMonster->DeathEffect)
+	{
+	case ELMDeathEffect::Small:
+		DeathSystem = CombatEffects->SmallDeath.Get();
+		break;
+	case ELMDeathEffect::Middle:
+		DeathSystem = CombatEffects->MiddleDeath.Get();
+		break;
+	default:
+		return;
+	}
+	const float EffectScale = Parameters.RawMagnitude;
+	if (!DeathSystem || !FMath::IsFinite(EffectScale) || EffectScale <= 0.0f || Parameters.Location.ContainsNaN())
+		return;
+
+	// 단발 시스템이 끝나면 Niagara 풀이 회수하며 기존 사망 모션·충돌에는 관여하지 않는다.
+	UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, DeathSystem, Parameters.Location, FRotator::ZeroRotator, FVector(EffectScale), true, true, ENCPoolMethod::AutoRelease, true);
 }
 
 // 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.

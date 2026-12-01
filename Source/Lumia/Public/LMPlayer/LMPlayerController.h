@@ -70,6 +70,9 @@ public:
 	// 확정된 실제 피해에 맞춰 일반 또는 치명타 효과 한 개를 재생한다.
 	void PlayHitEffect(const FLMDamageResult& Result);
 
+	// 실제 사망 Cue의 위치에서 공용 DA의 폭발을 재생하며 QTE 결정타도 허용한다.
+	void PlayDeathEffect(const FGameplayCueParameters& Parameters);
+
 	// 로컬 회피의 한 실행만 전역 시간 배율을 잠시 소유한다.
 	bool BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds);
 
