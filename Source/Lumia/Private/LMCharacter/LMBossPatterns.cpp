@@ -19,13 +19,20 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(BossUltimateReadyEvent, "LM.Event.Boss.UltimateRea
 // 조준에 쓰는 테스트 대상이 전투 박스에서 받은 원래 대상을 덮어쓰지 않게 한다.
 ALMPlayerCharacter* ALMBossMonsterCharacter::ResolveCombatTarget(ALMPlayerCharacter* Player, bool& bTrackPlayer)
 {
+	// 사망 뒤 전투 영역이 다시 대상을 전달해도 추적을 시작하지 않는다.
+	if (BossASC && BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
+	{
+		bTrackPlayer = false;
+		return nullptr;
+	}
+
 	if (EncounterPlayer.IsValid() && EncounterPlayer.Get() != Player)
 		if (ALMPlayerController* OldPlayerController = Cast<ALMPlayerController>(EncounterPlayer->GetController()))
 			OldPlayerController->SetCombatActive(this, false);
 	EncounterPlayer = Player;
 	if (IsValid(Player))
 		if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(Player->GetController()))
-			CombatController->SetCombatActive(this, !BossASC || !BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead));
+			CombatController->SetCombatActive(this, true);
 	bTrackPlayer = !IsPatternTestMode() && !bInPhaseBreak && (!IsValid(Player) || Player->IsAliveForCombat());
 	return IsPatternTestMode() ? PatternTestPlayer.Get() : Player;
 }
@@ -54,6 +61,8 @@ TArray<TSubclassOf<ULMAttackAbility>> ALMBossMonsterCharacter::GetAssignedAttack
 void ALMBossMonsterCharacter::SetPatternTestPlayer(ALMPlayerCharacter* Player)
 {
 	if (!HasAuthority() || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return;
+	if (BossASC && BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
+		return;
 	if (Player && (!IsValid(Player) || Player->GetWorld() != GetWorld())) return;
 	if (Player ? PatternTestPlayer.Get() == Player : !IsPatternTestMode()) return;
 
