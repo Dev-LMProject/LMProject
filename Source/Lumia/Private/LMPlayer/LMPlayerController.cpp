@@ -49,6 +49,7 @@
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
 #include "Camera/CameraShakeBase.h"
+#include "HAL/PlatformTime.h"
 
 // 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
 ALMPlayerController::ALMPlayerController()
@@ -142,6 +143,7 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// 종료 중 새 포커스 갱신이 실행되지 않도록 먼저 막는다.
 	bIsEndingPlay = true;
+	ClearCombatFeedback();
 	// 이 컨트롤러가 요청한 공용 번들만 해제하며 풀 반환은 Niagara가 맡는다.
 	if (CombatEffectLoad)
 		CombatEffectLoad->CancelHandle();
@@ -194,11 +196,11 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 {
 	if (bIsEndingPlay) return;
 	CombatEffects = UAssetManager::Get().GetPrimaryAssetObject<ULMCombatEffectData>(LoadedCombatEffectId);
-	if (!CombatEffects || !CombatEffects->NormalHit.IsValid() || !CombatEffects->CriticalHit.IsValid() || !CombatEffects->MonsterStrike.IsValid() || !CombatEffects->CriticalShake.IsValid())
+	if (!CombatEffects || !CombatEffects->NormalHit.IsValid() || !CombatEffects->CriticalHit.IsValid() || !CombatEffects->MonsterStrike.IsValid() || !CombatEffects->CriticalShake.IsValid() || (!CombatEffects->NormalShake.IsNull() && !CombatEffects->NormalShake.IsValid()))
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 }
 
-// 실제 피해 접점에서 보스 전용 또는 공용 이펙트 하나를 표시하고 치명타 셰이크를 더한다.
+// 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.
 void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 {
 	if (bIsEndingPlay || Result.ActualDamage <= 0 || Result.bSceneDamage || !IsLocalPlayerController())
@@ -234,13 +236,93 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 			HitEffect->Activate(true);
 		}
 	}
-	// 다수 적을 동시에 맞혀도 짧은 간격에 셰이크가 겹치지 않게 한다.
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (bStrongHit && CombatEffects && PlayerCameraManager && Now >= NextCriticalShakeTime && CombatEffects->CriticalShake.IsValid())
+	// 허공·피해 0은 위에서 제외한다. 적에게 맞은 경우에는 공격 성공 셰이크를 재생하지 않는다.
+	if (!Result.bPlayerAttack || Result.Source.Get() != GetPawn() || !CombatEffects || !PlayerCameraManager)
+		return;
+	const bool bNormalShakeAllowed = CombatEffects->NormalShakeAttacks.ContainsByPredicate([&Result](const TSoftObjectPtr<ULMAttackData>& HitAttack) { return HitAttack.Get() && HitAttack.Get() == Result.AttackData.Get(); });
+	UClass* const HitShakeClass = bStrongHit ? CombatEffects->CriticalShake.Get() : (bNormalShakeAllowed ? CombatEffects->NormalShake.Get() : nullptr);
+	if (!HitShakeClass) return;
+
+	// 같은 순간의 일반→치명 승격만 허용하고, 치명타 진동을 뒤늦은 일반 적중으로 덮지 않는다.
+	const double HitTime = FPlatformTime::Seconds();
+	if (HitTime < NextHitShakeTime && !(bStrongHit && !bLastHitShakeCritical))
+		return;
+	if (UCameraShakeBase* PlayingHitShake = HitShakeInstance.Get())
 	{
-		NextCriticalShakeTime = Now + 0.1;
-		PlayerCameraManager->StartCameraShake(CombatEffects->CriticalShake.Get(), 1.0f);
+		if (PlayingHitShake->IsActive() && bLastHitShakeCritical && !bStrongHit)
+			return;
+		PlayerCameraManager->StopCameraShake(PlayingHitShake, true);
 	}
+	HitShakeInstance = PlayerCameraManager->StartCameraShake(HitShakeClass, 1.0f, ECameraShakePlaySpace::CameraLocal);
+	if (HitShakeInstance.IsValid())
+	{
+		NextHitShakeTime = HitTime + 0.1;
+		bLastHitShakeCritical = bStrongHit;
+	}
+}
+
+// 성공 모션이 재생된 로컬 플레이어의 회피만 짧은 전체 슬로를 요청할 수 있다.
+bool ALMPlayerController::BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds)
+{
+	const ALMPlayerCameraManager* SlowCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	if (bIsEndingPlay || !IsLocalPlayerController() || !GetWorld() || !IsValid(GetPawn()) || !IsValid(_DodgeSlowOwner) || !_DodgeSlowOwner->IsActive() || _DodgeSlowOwner->GetAvatarActorFromActorInfo() != GetPawn() || _DodgeSlowMontageID == INDEX_NONE)
+		return false;
+	if (IsPaused() || bCinematicMode || (SlowCamera && SlowCamera->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE() || DodgeSlowMontageID != INDEX_NONE)
+		return false;
+	if (!FMath::IsFinite(SlowRate) || !FMath::IsFinite(SlowSeconds) || SlowRate < 0.05f || SlowRate >= 1.0f || SlowSeconds <= 0.0f || SlowSeconds > 1.0f)
+		return false;
+
+	PreviousDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	if (!FMath::IsFinite(PreviousDodgeTimeRate) || PreviousDodgeTimeRate <= 0.0f)
+		return false;
+	DodgeSlowOwner = _DodgeSlowOwner;
+	DodgeSlowPawn = GetPawn();
+	DodgeSlowMontageID = _DodgeSlowMontageID;
+	DodgeSlowEndTime = FPlatformTime::Seconds() + SlowSeconds;
+	UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate * SlowRate);
+	AppliedDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	return true;
+}
+
+// 이전 몽타주의 늦은 종료가 다음 회피의 슬로를 지우지 못하게 한다.
+void ALMPlayerController::EndDodgeSlow(const UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID)
+{
+	if (DodgeSlowOwner.Get() == _DodgeSlowOwner && DodgeSlowMontageID == _DodgeSlowMontageID)
+		StopDodgeSlow();
+}
+
+// 다른 연출이 시간 배율을 바꿨다면 그 값을 덮지 않고 자기 요청만 정리한다.
+void ALMPlayerController::StopDodgeSlow()
+{
+	if (DodgeSlowMontageID == INDEX_NONE) return;
+	DodgeSlowMontageID = INDEX_NONE;
+	DodgeSlowOwner.Reset();
+	DodgeSlowPawn.Reset();
+	DodgeSlowEndTime = 0.0;
+	if (GetWorld() && FMath::IsNearlyEqual(UGameplayStatics::GetGlobalTimeDilation(this), AppliedDodgeTimeRate))
+		UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate);
+}
+
+// 타이머도 느려지는 문제를 피하도록 활성 요청에만 실제 시간 상한을 적용한다.
+void ALMPlayerController::UpdateDodgeSlow()
+{
+	if (DodgeSlowMontageID == INDEX_NONE) return;
+	const UGameplayAbility* SlowAbility = DodgeSlowOwner.Get();
+	const ALMPlayerCameraManager* SlowCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	const ULMAbilitySystemComponent* SlowASC = GetLMAbilitySystemComponent();
+	if (!SlowAbility || !SlowAbility->IsActive() || !DodgeSlowPawn.IsValid() || DodgeSlowPawn.Get() != GetPawn() || SlowAbility->GetAvatarActorFromActorInfo() != GetPawn() || FPlatformTime::Seconds() >= DodgeSlowEndTime || IsPaused() || bCinematicMode || (SlowCamera && SlowCamera->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE() || (SlowASC && SlowASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead)))
+		StopDodgeSlow();
+}
+
+// 타격과 회피가 소유한 효과만 종료해 큐브·시네마틱 자체의 셰이크는 보존한다.
+void ALMPlayerController::ClearCombatFeedback()
+{
+	StopDodgeSlow();
+	if (PlayerCameraManager && HitShakeInstance.IsValid())
+		PlayerCameraManager->StopCameraShake(HitShakeInstance.Get(), true);
+	HitShakeInstance.Reset();
+	NextHitShakeTime = 0.0;
+	bLastHitShakeCritical = false;
 }
 
 // 공격 이펙트는 선행 Cue에서, 공격음은 실제 타격 시작 Cue에서만 재생한다.
@@ -806,6 +888,7 @@ void ALMPlayerController::OnAbilityInputCanceled(FGameplayTag InputTag)
 /** 이번 프레임에 수집된 능력 입력 ASC에서 처리한다. */
 void ALMPlayerController::PostProcessInput(const float DeltaTime, const bool bGamePaused)
 {
+	UpdateDodgeSlow();
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
 	{
 		ASC->ProcessAbilityInput(bGamePaused);
@@ -818,6 +901,7 @@ void ALMPlayerController::PostProcessInput(const float DeltaTime, const bool bGa
 // 입력이 중단되는 UI 전환에서 능력 입력과 이전 포커스 표시를 정리한다.
 void ALMPlayerController::CancelAbilityInput()
 {
+	ClearCombatFeedback();
 	ClearFocus();
 
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
@@ -875,6 +959,7 @@ bool ALMPlayerController::SetPause(bool bPause, FCanUnpause CanUnpauseDelegate)
 	// 일시정지 요청이 성공했을 때만 즉시 목록·선택·표식을 비운다.
 	if (bPause && bSucceeded)
 	{
+		ClearCombatFeedback();
 		QTEComponent->ResetInputState();
 		ClearFocus();
 	}
