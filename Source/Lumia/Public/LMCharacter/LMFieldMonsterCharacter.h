@@ -30,6 +30,8 @@ class LUMIA_API ALMFieldMonsterCharacter : public ALMBaseCharacter
 	GENERATED_BODY()
 
 public:
+	// 느려진 모션과 패링 후퇴·그로기의 남은 시간을 함께 바꾼다.
+	virtual void SetParryTimeScale(float TimeScale) override;
 	// 전투 영역이 요청한 체력바 표시 여부를 현재 생존 상태와 함께 적용한다.
 	UFUNCTION(BlueprintCallable, Category = "LM|UI")
 	void SetHealthVisible(bool _bShowHealth);

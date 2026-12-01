@@ -51,6 +51,19 @@
 #include "Camera/CameraShakeBase.h"
 #include "HAL/PlatformTime.h"
 
+namespace
+{
+	// 겹친 효과 중 강한 슬로 하나만 선택하고 둘 다 끝났을 때 정상 배율을 반환한다.
+	constexpr float GetCombatSlowRate(float DodgeRate, float ParryRate)
+	{
+		return DodgeRate < ParryRate ? DodgeRate : ParryRate;
+	}
+	static_assert(GetCombatSlowRate(0.35f, 0.03f) == 0.03f);
+	static_assert(GetCombatSlowRate(0.35f, 1.0f) == 0.35f);
+	static_assert(GetCombatSlowRate(1.0f, 0.03f) == 0.03f);
+	static_assert(GetCombatSlowRate(1.0f, 1.0f) == 1.0f);
+}
+
 // 공통 카메라와 QTE 판정, 로어 인벤토리 WBP를 준비한다.
 ALMPlayerController::ALMPlayerController()
 {
@@ -198,6 +211,8 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 	CombatEffects = UAssetManager::Get().GetPrimaryAssetObject<ULMCombatEffectData>(LoadedCombatEffectId);
 	if (!CombatEffects || !CombatEffects->NormalHit.IsValid() || !CombatEffects->CriticalHit.IsValid() || !CombatEffects->MonsterStrike.IsValid() || !CombatEffects->CriticalShake.IsValid() || (!CombatEffects->NormalShake.IsNull() && !CombatEffects->NormalShake.IsValid()))
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
+	if (CombatEffects && CombatEffects->ParrySound.IsValid())
+		UGameplayStatics::PrimeSound(CombatEffects->ParrySound.Get());
 }
 
 // 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.
@@ -239,6 +254,8 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 	// 허공·피해 0은 위에서 제외한다. 적에게 맞은 경우에는 공격 성공 셰이크를 재생하지 않는다.
 	if (!Result.bPlayerAttack || Result.Source.Get() != GetPawn() || !CombatEffects || !PlayerCameraManager)
 		return;
+	// 동시에 반격이 적중해도 패링의 대각선 진동 방향을 다른 진동으로 흐리지 않는다.
+	if (ParryShakeInstance.IsValid() && ParryShakeInstance->IsActive()) return;
 	const bool bNormalShakeAllowed = CombatEffects->NormalShakeAttacks.ContainsByPredicate([&Result](const TSoftObjectPtr<ULMAttackData>& HitAttack) { return HitAttack.Get() && HitAttack.Get() == Result.AttackData.Get(); });
 	UClass* const HitShakeClass = bStrongHit ? CombatEffects->CriticalShake.Get() : (bNormalShakeAllowed ? CombatEffects->NormalShake.Get() : nullptr);
 	if (!HitShakeClass) return;
@@ -272,15 +289,15 @@ bool ALMPlayerController::BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int3
 	if (!FMath::IsFinite(SlowRate) || !FMath::IsFinite(SlowSeconds) || SlowRate < 0.05f || SlowRate >= 1.0f || SlowSeconds <= 0.0f || SlowSeconds > 1.0f)
 		return false;
 
-	PreviousDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
-	if (!FMath::IsFinite(PreviousDodgeTimeRate) || PreviousDodgeTimeRate <= 0.0f)
+	const float CurrentTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	if (!FMath::IsFinite(CurrentTimeRate) || CurrentTimeRate <= 0.0f)
 		return false;
 	DodgeSlowOwner = _DodgeSlowOwner;
 	DodgeSlowPawn = GetPawn();
 	DodgeSlowMontageID = _DodgeSlowMontageID;
 	DodgeSlowEndTime = FPlatformTime::Seconds() + SlowSeconds;
-	UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate * SlowRate);
-	AppliedDodgeTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	DodgeSlowRate = SlowRate;
+	UpdateCombatTime();
 	return true;
 }
 
@@ -299,8 +316,176 @@ void ALMPlayerController::StopDodgeSlow()
 	DodgeSlowOwner.Reset();
 	DodgeSlowPawn.Reset();
 	DodgeSlowEndTime = 0.0;
-	if (GetWorld() && FMath::IsNearlyEqual(UGameplayStatics::GetGlobalTimeDilation(this), AppliedDodgeTimeRate))
-		UGameplayStatics::SetGlobalTimeDilation(this, PreviousDodgeTimeRate);
+	DodgeSlowRate = 1.0f;
+	UpdateCombatTime();
+}
+
+// 두 전역 효과를 곱하지 않아 연속 성공으로 게임 속도가 계속 낮아지지 않게 한다.
+void ALMPlayerController::UpdateCombatTime()
+{
+	if (!GetWorld()) return;
+	const float CurrentRate = UGameplayStatics::GetGlobalTimeDilation(this);
+	if (bOwnsCombatTime && !FMath::IsNearlyEqual(CurrentRate, AppliedCombatTimeRate))
+	{
+		// 외부 연출이 바꾼 배율은 소유하지 않는다. 남은 전역 요청도 다시 덮어쓰지 않게 비운다.
+		bOwnsCombatTime = false;
+		DodgeSlowMontageID = INDEX_NONE;
+		DodgeSlowOwner.Reset();
+		DodgeSlowPawn.Reset();
+		DodgeSlowEndTime = 0.0;
+		DodgeSlowRate = 1.0f;
+		ParryStopEndTime = 0.0;
+		return;
+	}
+	const float ActiveDodgeRate = DodgeSlowMontageID != INDEX_NONE ? DodgeSlowRate : 1.0f;
+	const float ActiveParryRate = FPlatformTime::Seconds() < ParryStopEndTime ? ParryStopRate : 1.0f;
+	const float WantedRate = GetCombatSlowRate(ActiveDodgeRate, ActiveParryRate);
+	if (WantedRate >= 1.0f)
+	{
+		if (bOwnsCombatTime)
+			UGameplayStatics::SetGlobalTimeDilation(this, PreviousCombatTimeRate);
+		bOwnsCombatTime = false;
+		return;
+	}
+	if (!FMath::IsFinite(CurrentRate) || CurrentRate <= 0.0f) return;
+	if (!bOwnsCombatTime)
+	{
+		PreviousCombatTimeRate = CurrentRate;
+		bOwnsCombatTime = true;
+	}
+	UGameplayStatics::SetGlobalTimeDilation(this, PreviousCombatTimeRate * WantedRate);
+	AppliedCombatTimeRate = UGameplayStatics::GetGlobalTimeDilation(this);
+}
+
+// 정상 전투 화면의 살아 있는 로컬 플레이어만 카메라와 시간을 요청한다.
+bool ALMPlayerController::CanPlayParryFeedback() const
+{
+	const ALMBaseCharacter* ParryingPawn = Cast<ALMBaseCharacter>(GetPawn());
+	const ALMPlayerCameraManager* ParryCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
+	return !bIsEndingPlay && IsLocalPlayerController() && GetWorld() && IsValid(ParryingPawn) && ParryingPawn->IsAliveForCombat() && !IsPaused() && !bCinematicMode && GetViewTarget() == GetPawn() && !(ParryCamera && ParryCamera->IsSequenceCameraActive()) && !QTEComponent->HasActiveQTE();
+}
+
+// 모션 시작이 아닌 패링 성공 분기에서만 시간 상태를 만든다.
+void ALMPlayerController::BeginParryFeedback(ALMBaseCharacter* Enemy)
+{
+	if (!CanPlayParryFeedback() || !CombatEffects || !IsValid(Enemy) || !Enemy->IsAliveForCombat()) return;
+	const float StopSeconds = CombatEffects->ParryStopSeconds;
+	const float StopRate = CombatEffects->ParryStopRate;
+	const float SlowSeconds = CombatEffects->ParrySlowSeconds;
+	const float SlowRate = CombatEffects->ParrySlowRate;
+	if (!FMath::IsFinite(StopSeconds) || !FMath::IsFinite(StopRate) || !FMath::IsFinite(SlowSeconds) || !FMath::IsFinite(SlowRate) || StopSeconds < 0.0f || StopSeconds > 0.15f || StopRate < 0.01f || StopRate > 1.0f || SlowSeconds < 0.0f || SlowSeconds > 1.0f || SlowRate < 0.05f || SlowRate > 1.0f)
+		return;
+	ParryPawn = GetPawn();
+	const double Now = FPlatformTime::Seconds();
+	const double StopEnd = Now + (StopRate < 1.0f ? StopSeconds : 0.0f);
+	ParryStopRate = StopRate;
+	ParryStopEndTime = FMath::Max(ParryStopEndTime, StopEnd);
+	if (SlowRate < 1.0f && SlowSeconds > 0.0f)
+	{
+		FLMParrySlow* Slow = ParrySlows.FindByPredicate([Enemy](const FLMParrySlow& Entry) { return Entry.Monster.Get() == Enemy; });
+		if (!Slow)
+		{
+			Slow = &ParrySlows.AddDefaulted_GetRef();
+			Slow->Monster = Enemy;
+		}
+		// 같은 적에게 다시 성공해도 원래 배율은 보존하고 종료 시각만 갱신한다.
+		Slow->Rate = SlowRate;
+		Slow->StartTime = StopEnd;
+		Slow->EndTime = StopEnd + SlowSeconds;
+	}
+	UpdateCombatTime();
+}
+
+// 로컬 Cue에서 성공음을 한 번 내고 일시적인 카메라 표현만 시작한다.
+void ALMPlayerController::PlayParryCue(const FGameplayCueParameters& Parameters)
+{
+	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects || Parameters.Instigator.Get() != GetPawn() || IsPaused()) return;
+	ALMBaseCharacter* Enemy = Cast<ALMBaseCharacter>(Parameters.EffectCauser.Get());
+	if (!IsValid(Enemy)) return;
+	if (USoundBase* Sound = CombatEffects->ParrySound.Get())
+	{
+		if (FMath::IsFinite(CombatEffects->ParrySoundVolume) && CombatEffects->ParrySoundVolume > 0.0f)
+			UGameplayStatics::PlaySound2D(this, Sound, FMath::Clamp(CombatEffects->ParrySoundVolume, 0.0f, 2.0f));
+	}
+	// 보스의 세 번째 패링 QTE도 성공음은 내지만 이미 시작한 시퀀스 카메라를 덮지 않는다.
+	if (!CanPlayParryFeedback()) return;
+	if (ALMPlayerCameraManager* ParryCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager))
+		ParryCamera->StartParryView(Enemy, CombatEffects->ParryZoom, CombatEffects->ParryCameraSeconds, CombatEffects->ParryAimAngle);
+	if (PlayerCameraManager && CombatEffects->ParryShake.IsValid())
+	{
+		if (HitShakeInstance.IsValid())
+			PlayerCameraManager->StopCameraShake(HitShakeInstance.Get(), true);
+		HitShakeInstance.Reset();
+		if (ParryShakeInstance.IsValid())
+			PlayerCameraManager->StopCameraShake(ParryShakeInstance.Get(), true);
+		ParryShakeInstance = PlayerCameraManager->StartCameraShake(CombatEffects->ParryShake.Get(), 1.0f, ECameraShakePlaySpace::CameraLocal);
+	}
+}
+
+// 현재 배율이 자신의 적용값일 때만 복원하여 다른 효과를 지우지 않는다.
+void ALMPlayerController::RemoveParrySlow(int32 Index)
+{
+	const FLMParrySlow Slow = ParrySlows[Index];
+	ParrySlows.RemoveAtSwap(Index);
+	if (ALMBaseCharacter* Enemy = Slow.Monster.Get())
+	{
+		if (Slow.bApplied && FMath::IsNearlyEqual(Enemy->CustomTimeDilation, Slow.AppliedRate))
+			Enemy->SetParryTimeScale(Slow.PreviousRate);
+	}
+}
+
+// 전역 슬로와 무관한 실제 시계로 각각의 적에게 0.5초를 보장한다.
+void ALMPlayerController::UpdateParryFeedback()
+{
+	if (ParryStopEndTime == 0.0 && ParrySlows.IsEmpty()) return;
+	if (!CanPlayParryFeedback() || ParryPawn.Get() != GetPawn())
+	{
+		StopParryFeedback();
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (Now >= ParryStopEndTime)
+		ParryStopEndTime = 0.0;
+	for (int32 SlowIndex = ParrySlows.Num() - 1; SlowIndex >= 0; --SlowIndex)
+	{
+		FLMParrySlow& Slow = ParrySlows[SlowIndex];
+		ALMBaseCharacter* Enemy = Slow.Monster.Get();
+		if (!IsValid(Enemy) || !Enemy->IsAliveForCombat() || (Slow.bApplied && (Now >= Slow.EndTime || !FMath::IsNearlyEqual(Enemy->CustomTimeDilation, Slow.AppliedRate))))
+		{
+			RemoveParrySlow(SlowIndex);
+			continue;
+		}
+		if (!Slow.bApplied && Now >= Slow.StartTime)
+		{
+			Slow.PreviousRate = Enemy->CustomTimeDilation;
+			if (!FMath::IsFinite(Slow.PreviousRate) || Slow.PreviousRate <= 0.0f)
+			{
+				RemoveParrySlow(SlowIndex);
+				continue;
+			}
+			Slow.AppliedRate = Slow.PreviousRate * Slow.Rate;
+			Slow.bApplied = true;
+			// 프레임 경계를 기다린 시간은 슬로 지속 시간에서 빼지 않는다.
+			Slow.EndTime += Now - Slow.StartTime;
+			Enemy->SetParryTimeScale(Slow.AppliedRate);
+		}
+	}
+	UpdateCombatTime();
+}
+
+// 전투가 중단되면 자기 대상·배율·진동·줌을 한 곳에서 정리한다.
+void ALMPlayerController::StopParryFeedback()
+{
+	ParryStopEndTime = 0.0;
+	ParryPawn.Reset();
+	for (int32 SlowIndex = ParrySlows.Num() - 1; SlowIndex >= 0; --SlowIndex)
+		RemoveParrySlow(SlowIndex);
+	UpdateCombatTime();
+	if (PlayerCameraManager && ParryShakeInstance.IsValid())
+		PlayerCameraManager->StopCameraShake(ParryShakeInstance.Get(), true);
+	ParryShakeInstance.Reset();
+	if (ALMPlayerCameraManager* ParryCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager))
+		ParryCamera->StopParryView();
 }
 
 // 타이머도 느려지는 문제를 피하도록 활성 요청에만 실제 시간 상한을 적용한다.
@@ -318,6 +503,7 @@ void ALMPlayerController::UpdateDodgeSlow()
 void ALMPlayerController::ClearCombatFeedback()
 {
 	StopDodgeSlow();
+	StopParryFeedback();
 	if (PlayerCameraManager && HitShakeInstance.IsValid())
 		PlayerCameraManager->StopCameraShake(HitShakeInstance.Get(), true);
 	HitShakeInstance.Reset();
@@ -892,6 +1078,7 @@ void ALMPlayerController::OnAbilityInputCanceled(FGameplayTag InputTag)
 void ALMPlayerController::PostProcessInput(const float DeltaTime, const bool bGamePaused)
 {
 	UpdateDodgeSlow();
+	UpdateParryFeedback();
 	if (ULMAbilitySystemComponent* ASC = GetLMAbilitySystemComponent())
 	{
 		ASC->ProcessAbilityInput(bGamePaused);

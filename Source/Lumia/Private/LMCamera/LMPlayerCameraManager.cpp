@@ -18,6 +18,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMPlayer/LMPlayerController.h"
+#include "HAL/PlatformTime.h"
 
 // 기존 후처리 카메라 보정을 등록한다.
 ALMPlayerCameraManager::ALMPlayerCameraManager()
@@ -261,10 +262,68 @@ void ALMPlayerCameraManager::UpdateCamera(float DeltaTime)
 	}
 }
 
+// 휠 줌과 포커스 대상을 바꾸지 않고 최종 화면에만 짧은 강조를 더한다.
+void ALMPlayerCameraManager::StartParryView(AActor* Target, float _ParryZoom, float _ParryViewSeconds, float _ParryAimAngle)
+{
+	const ALMPlayerController* ViewController = Cast<ALMPlayerController>(PCOwner);
+	// 다른 적의 락온을 패링 줌 때문에 화면 밖으로 밀어 해제시키지 않는다.
+	if (ViewController && ViewController->IsLockOn() && ViewController->GetFocusTarget() != Target)
+	{
+		StopParryView();
+		return;
+	}
+	if (bEndingCamera || IsSequenceCameraActive() || !IsValid(Target) || !FMath::IsFinite(_ParryZoom) || !FMath::IsFinite(_ParryViewSeconds) || !FMath::IsFinite(_ParryAimAngle))
+		return;
+	ParryViewTarget = Target;
+	ParryViewStartTime = FPlatformTime::Seconds();
+	ParryZoom = FMath::Clamp(_ParryZoom, 0.0f, 12.0f);
+	ParryViewSeconds = FMath::Clamp(_ParryViewSeconds, 0.05f, 0.6f);
+	ParryAimAngle = FMath::Clamp(_ParryAimAngle, 0.0f, 12.0f);
+}
+
+// 저장한 과거 카메라 위치로 이동시키지 않고 추가 보정만 없앤다.
+void ALMPlayerCameraManager::StopParryView()
+{
+	ParryViewTarget.Reset();
+	ParryViewStartTime = 0.0;
+}
+
+// 실제 시간으로 줌을 되돌린 뒤 기존 카메라 셰이크와 후처리를 적용한다.
+void ALMPlayerCameraManager::ApplyCameraModifiers(float DeltaTime, FMinimalViewInfo& InOutPOV)
+{
+	if (ParryViewStartTime > 0.0)
+	{
+		const ALMBaseCharacter* Enemy = Cast<ALMBaseCharacter>(ParryViewTarget.Get());
+		const ALMBaseCharacter* Viewer = PCOwner ? Cast<ALMBaseCharacter>(PCOwner->GetPawn()) : nullptr;
+		const ALMPlayerController* ViewController = Cast<ALMPlayerController>(PCOwner);
+		const bool bOtherLock = ViewController && ViewController->IsLockOn() && ViewController->GetFocusTarget() != Enemy;
+		const double Elapsed = FPlatformTime::Seconds() - ParryViewStartTime;
+		if (!IsValid(Enemy) || !Enemy->IsAliveForCombat() || !IsValid(Viewer) || !Viewer->IsAliveForCombat() || bOtherLock || PCOwner->IsPaused() || PCOwner->GetViewTarget() != Viewer || IsSequenceCameraActive() || Elapsed >= ParryViewSeconds)
+			StopParryView();
+		else
+		{
+			const float InSeconds = FMath::Min(0.07f, ParryViewSeconds * 0.3f);
+			const float Phase = Elapsed < InSeconds ? static_cast<float>(Elapsed) / InSeconds : 1.0f - static_cast<float>(Elapsed - InSeconds) / (ParryViewSeconds - InSeconds);
+			const float Alpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(Phase, 0.0f, 1.0f));
+			InOutPOV.FOV = FMath::Clamp(InOutPOV.FOV - ParryZoom * Alpha, 5.0f, 170.0f);
+			const FVector Aim = ULMTargetQueryLibrary::GetFocusPoint(ParryViewTarget.Get()) - InOutPOV.Location;
+			if (!Aim.ContainsNaN() && !Aim.IsNearlyZero())
+			{
+				// 다른 적이 포커스여도 실제 패링 대상을 조금만 강조하며 플레이어 시점을 빼앗지 않는다.
+				const FRotator Turn = (Aim.Rotation() - InOutPOV.Rotation).GetNormalized();
+				InOutPOV.Rotation.Yaw += FMath::Clamp(Turn.Yaw, -static_cast<double>(ParryAimAngle), static_cast<double>(ParryAimAngle)) * Alpha;
+				InOutPOV.Rotation.Pitch += FMath::Clamp(Turn.Pitch, -static_cast<double>(ParryAimAngle), static_cast<double>(ParryAimAngle)) * Alpha;
+			}
+		}
+	}
+	Super::ApplyCameraModifiers(DeltaTime, InOutPOV);
+}
+
 // 종료 알림에서 새 연출이 만들어지지 않게 먼저 막는다.
 void ALMPlayerCameraManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bEndingCamera = true;
+	StopParryView();
 	StopCameraEffect();
 	Super::EndPlay(EndPlayReason);
 	

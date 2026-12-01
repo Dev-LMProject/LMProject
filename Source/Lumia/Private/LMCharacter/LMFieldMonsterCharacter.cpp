@@ -495,7 +495,7 @@ bool ALMFieldMonsterCharacter::BeginParryHitReaction()
     }
 
     bIsHitReacting = true;
-    GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ALMFieldMonsterCharacter::BeginParryGroggy, Duration, false);
+    GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ALMFieldMonsterCharacter::BeginParryGroggy, Duration / FMath::Max(CustomTimeDilation, 0.0001f), false);
 
     bOwnsStunTag = true;
     AbilitySystemComponent->AddLooseGameplayTag(LMGameplayTags::State_Stunned);
@@ -545,7 +545,7 @@ void ALMFieldMonsterCharacter::TryStartParryRetreat()
     if (!MoveComponent->IsMovingOnGround() || IsMovementControlledByAbilities() || MoveComponent->HasRootMotionSources())
         return;
 
-    const float TimeLeft = GetWorldTimerManager().GetTimerRemaining(HitReactionTimer);
+    const float TimeLeft = GetWorldTimerManager().GetTimerRemaining(HitReactionTimer) * CustomTimeDilation;
     const float WalkSpeed = MoveComponent->MaxWalkSpeed;
     if (!FMath::IsFinite(TimeLeft) || TimeLeft <= 0.0f || !FMath::IsFinite(ParryRetreatDistance) || ParryRetreatDistance <= 0.0f || !FMath::IsFinite(WalkSpeed) || WalkSpeed <= 0.0f)
         return;
@@ -613,8 +613,25 @@ void ALMFieldMonsterCharacter::BeginParryGroggy()
     bIsGroggy = true;
 
     // 새 공격권이 열리지 않도록 지금 소유한 기절 태그를 그로기 끝까지 유지한다.
-    GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ALMFieldMonsterCharacter::FinishHitReaction, ParryGroggyDuration, false);
+    GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ALMFieldMonsterCharacter::FinishHitReaction, ParryGroggyDuration / FMath::Max(CustomTimeDilation, 0.0001f), false);
     StopParryRetreat();
+}
+
+// 월드 타이머의 남은 시간을 모션 시간으로 환산한 뒤 새 배율로 다시 예약한다.
+void ALMFieldMonsterCharacter::SetParryTimeScale(float TimeScale)
+{
+    if (!FMath::IsFinite(TimeScale) || TimeScale <= 0.0f) return;
+    const float Remaining = GetWorldTimerManager().GetTimerRemaining(HitReactionTimer);
+    const float PreviousRate = CustomTimeDilation;
+    Super::SetParryTimeScale(TimeScale);
+    if (Remaining > 0.0f && FMath::IsFinite(PreviousRate) && PreviousRate > 0.0f && !bEndingPlay && !bIsDead)
+    {
+        const float Delay = FMath::Max(Remaining * PreviousRate / TimeScale, 0.0001f);
+        if (bIsGroggy)
+            GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ThisClass::FinishHitReaction, Delay, false);
+        else if (bIsHitReacting)
+            GetWorldTimerManager().SetTimer(HitReactionTimer, this, &ThisClass::BeginParryGroggy, Delay, false);
+    }
 }
 
 // 반응 종료나 사망 때 후퇴와 그로기 상태를 정리하고 소유한 경직만 해제한다.

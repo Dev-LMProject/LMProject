@@ -104,6 +104,12 @@ void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData
 void ALMBaseCharacter::GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
 {
 	if (EventType != EGameplayCueEvent::Executed) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_Parry)
+	{
+		if (ALMPlayerController* ParryController = Cast<ALMPlayerController>(GetController()))
+			ParryController->PlayParryCue(Parameters);
+		return;
+	}
 	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Scan)
 	{
 		const ULMScanComponent* Scan = Cast<ULMScanComponent>(Parameters.SourceObject.Get());
@@ -482,6 +488,16 @@ bool ALMBaseCharacter::ApplyCombatDamage(ALMBaseCharacter* DamageSource, float R
         if (ParryAbility && ParryAbility->TryParryHit())
         {
             DamageSource->ReceiveParryReaction(this);
+            // 게임 상태는 명시적으로 연결하고 Cue에는 표현에 필요한 실제 공격자를 보낸다.
+            if (ALMPlayerController* ParryController = Cast<ALMPlayerController>(GetController()))
+            {
+                ParryController->BeginParryFeedback(DamageSource);
+                FGameplayCueParameters ParryCue;
+                ParryCue.Instigator = this;
+                ParryCue.EffectCauser = DamageSource;
+                ParryCue.Location = HitResult.bBlockingHit ? FVector(HitResult.ImpactPoint) : GetActorLocation();
+                ReceiverASC->ExecuteGameplayCue(LMGameplayTags::Cue_Combat_Parry, ParryCue);
+            }
             return false;
         }
     }
@@ -503,6 +519,13 @@ bool ALMBaseCharacter::ApplyCombatDamage(ALMBaseCharacter* DamageSource, float R
 float ALMBaseCharacter::ChangeIncomingDamage(const FGameplayEffectSpec&, float RequestedDamage, float, float, bool&)
 {
     return RequestedDamage;
+}
+
+// 유효한 배율만 허용하며 전역 시간이나 다른 액터의 속도는 바꾸지 않는다.
+void ALMBaseCharacter::SetParryTimeScale(float TimeScale)
+{
+    if (!FMath::IsFinite(TimeScale) || TimeScale <= 0.0f) return;
+    CustomTimeDilation = TimeScale;
 }
 
 // 기본 캐릭터에는 피해 계산 뒤 실행할 예약 반응이 없다.

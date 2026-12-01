@@ -65,6 +65,9 @@ public:
 
 	// 실제 타격창의 소켓과 공격 데이터를 담아 선택한 연출의 단발 GameplayCue를 보낸다.
 	void ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData* HitData, USkeletalMeshComponent* StrikeMesh);
+
+	// 패링 대상의 배율을 바꾸며 파생 몬스터는 반응 타이머도 같은 속도로 맞춘다.
+	virtual void SetParryTimeScale(float TimeScale);
 	
 	/**
 	 * 공격자 정보를 보존해 이 피격자의 ASC에 피해를 적용하고 HP 계산은 AttributeSet에 맡긴다.

@@ -35,6 +35,7 @@ class ULMCubePanel;
 class ACameraActor;
 class ALMCubeRoomPuzzle;
 class ALMPlayerCharacter;
+class ALMBaseCharacter;
 
 // 매 프레임 카메라 계산이 끝났다는 사실을 C++ Task에 알린다.
 DECLARE_MULTICAST_DELEGATE(FLMFocusFrameDelegate);
@@ -60,6 +61,12 @@ public:
 
 	// 메뉴·장면 전환 전에 이 컨트롤러가 시작한 슬로와 타격 셰이크만 정리한다.
 	void ClearCombatFeedback();
+
+	// 실제 패링 결과만 받아 짧은 전체 히트스톱과 해당 적의 슬로를 예약한다.
+	void BeginParryFeedback(ALMBaseCharacter* Enemy);
+
+	// 패링 Cue의 소리와 카메라를 재생하며 전투 상태를 변경하지 않는다.
+	void PlayParryCue(const FGameplayCueParameters& Parameters);
 
 	// Cue가 지정한 시점에 공격 소켓에서 이펙트나 소리 한 가지만 재생한다.
 	void PlayAttackFeedback(const ULMAttackData& HitData, const FLMBossCombatFeedback* Feedback, const FGameplayCueParameters& Parameters);
@@ -219,8 +226,42 @@ protected:
 	TWeakObjectPtr<APawn> DodgeSlowPawn;
 	int32 DodgeSlowMontageID = INDEX_NONE;
 	double DodgeSlowEndTime = 0.0;
-	float PreviousDodgeTimeRate = 1.0f;
-	float AppliedDodgeTimeRate = 1.0f;
+	float DodgeSlowRate = 1.0f;
+	float PreviousCombatTimeRate = 1.0f;
+	float AppliedCombatTimeRate = 1.0f;
+	bool bOwnsCombatTime = false;
+	double ParryStopEndTime = 0.0;
+	float ParryStopRate = 1.0f;
+	TWeakObjectPtr<APawn> ParryPawn;
+	TWeakObjectPtr<UCameraShakeBase> ParryShakeInstance;
+
+	// 짧은 시간 안에 패링한 대상만 보관하며 월드 전체를 검색하지 않는다.
+	struct FLMParrySlow
+	{
+		TWeakObjectPtr<ALMBaseCharacter> Monster;
+		double StartTime = 0.0;
+		double EndTime = 0.0;
+		float Rate = 1.0f;
+		float PreviousRate = 1.0f;
+		float AppliedRate = 1.0f;
+		bool bApplied = false;
+	};
+	TArray<FLMParrySlow> ParrySlows;
+
+	// 회피와 패링 중 더 느린 배율 하나만 적용하고 마지막 요청 뒤 원래 시간을 복원한다.
+	void UpdateCombatTime();
+
+	// 실제 플레이 화면에서만 일시적인 패링 카메라와 속도 변경을 허용한다.
+	bool CanPlayParryFeedback() const;
+
+	// 실제 시간으로 히트스톱 뒤 개별 적 슬로를 시작하고 만료·사망을 정리한다.
+	void UpdateParryFeedback();
+
+	// 이번 요청이 바꾼 적의 배율만 되돌리고 목록에서 제거한다.
+	void RemoveParrySlow(int32 Index);
+
+	// 사망·메뉴·시네마틱에 패링의 속도와 카메라가 남지 않게 정리한다.
+	void StopParryFeedback();
 
 	// 소유 요청을 먼저 비운 뒤 자신이 적용했던 시간 배율만 되돌린다.
 	void StopDodgeSlow();
