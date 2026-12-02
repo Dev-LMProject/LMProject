@@ -136,6 +136,17 @@
 - `Content`, `Source`, `Config`, `Plugins`, `Public`, `Private` 등 엔진과 빌드 구조에서 사용하는 표준 폴더명은 유지한다.
 - 엔진 생성 폴더와 외부 플러그인·외부 패키지가 제공하는 폴더를 이 규칙에 맞추기 위해 임의로 바꾸지 않는다.
 
+## 사운드와 공용 연출 애셋 관리
+
+- 사운드는 기존 UI·Gameplay Cue·애니메이션 Notify·BGM 경로 중 해당 기능이 사용하는 경로에 연결한다. 같은 입력이나 상태 변경에서 중복 재생하지 않는다.
+- 편집한 UI 음원 원본은 `SourceArt/LMSounds/LMUI`, 게임용 음원 애셋은 `/Game/Sounds/LMUI`에서 관리한다.
+- 프리로드 그룹과 공용 전투 DA는 `/Game/LMCore/PreloadDA`에 모은다. `LMPreloadGroup`은 로드할 리소스 묶음이고 `LMCombatEffectData`는 전투 효과 설정이므로, 폴더가 같아도 타입과 역할을 합치지 않는다.
+- 해킹 음원은 `DA_LM_PreloadMapEnvironment`의 `OptionalAssets`에 등록하고, 재생 역할과 볼륨은 공통 `WBP_LM_HackingPuzzle`의 이름 있는 설정으로 관리한다. 배열 순서로 열기·클릭·성공 역할을 구분하지 않는다.
+- 번들에 등록하는 것만으로 로드되지는 않는다. 기존 PlayerController에서 필요한 번들을 명시적으로 비동기 로드하고 완료 후 음원을 준비한다. 입력 시 동기 로드하거나 매 프레임 로드를 반복하지 않는다.
+- 공통 해킹 음원은 PlayerController가 `PreloadPrimaryAssets`로 Optional 번들의 핸들을 유지하고 종료 시 해당 핸들만 해제한다. 공용 MapEnvironment 그룹의 Required 로드 상태를 바꾸거나 그룹 전체를 Unload하지 않는다. 위젯 닫기나 플레이어 리스폰마다 다시 로드하지 않으며, 준비되지 않은 음원은 그 요청만 생략한다.
+- 일시정지 중 사용하는 UI 음원은 UI 사운드로 재생한다. 실제 버튼 입력과 초기화·화면 갱신을 구분하고, 성공음은 기존 성공 연출의 1회 진입 지점에 연결한다.
+- 애셋 경로 이동은 언리얼의 이동 기능으로 수행한다. Asset Manager 스캔 경로·Primary Asset ID·참조와 리다이렉터를 함께 확인하고, 이전 폴더는 실제로 비었을 때만 삭제한다.
+
 ## 언리얼 구현 자료 조사
 
 - 언리얼 구현 정보를 찾을 때는 [Epic Developer Community의 Unreal Engine 스니펫](https://dev.epicgames.com/community/unreal-engine/snippets)에서 관련 스니펫을 먼저 검색한다.
