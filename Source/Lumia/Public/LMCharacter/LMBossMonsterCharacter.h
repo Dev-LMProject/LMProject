@@ -86,6 +86,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LM|Boss")
 	ALMPlayerCharacter* GetEncounterTarget() const;
 
+	// 사망한 교전 플레이어의 재도전 전에 보스를 최초 배치와 1페이즈로 복구한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Boss")
+	bool ResetForRetry(ALMPlayerCharacter* DeadPlayer);
+
 	// 현재 보스의 공격 세트가 실제로 부여한 패턴을 반환한다.
 	UFUNCTION(BlueprintPure, Category = "LM|Boss|PIE", meta = (DevelopmentOnly))
 	TArray<TSubclassOf<ULMAttackAbility>> GetAssignedAttackPatterns() const;
@@ -199,6 +203,7 @@ private:
 	double NearAttackDistance = 488.55;
 
 	TWeakObjectPtr<ALMPlayerCharacter> EncounterPlayer;
+	FTransform RetryPose;
 	TWeakObjectPtr<ALMPlayerCharacter> PatternTestPlayer;
 	TSubclassOf<ULMAttackAbility> LastCastAttack;
 	TSubclassOf<ULMAttackAbility> PhaseUltimate;
@@ -337,6 +342,7 @@ private:
 	TArray<FLMBossPhaseInputResult> PhaseInputs;
 	int32 ResolvedPhaseInputs = 0;
 	bool bPhaseSequenceFinished = false;
+	FTimerHandle PhaseSequenceStartTimer;
 
 	// 첫 체력 소진 시 진행 중인 전투를 멈추고 페이즈 전환 시퀀스를 준비한다.
 	void BeginPhaseBreak();
