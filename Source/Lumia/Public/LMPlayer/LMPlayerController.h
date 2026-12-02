@@ -36,6 +36,7 @@ class ACameraActor;
 class ALMCubeRoomPuzzle;
 class ALMPlayerCharacter;
 class ALMBaseCharacter;
+class ALMFieldMonsterCharacter;
 class USoundBase;
 
 // 매 프레임 카메라 계산이 끝났다는 사실을 C++ Task에 알린다.
@@ -73,6 +74,9 @@ public:
 
 	// 실제 사망 Cue의 위치에서 공용 DA의 폭발을 재생하며 QTE 결정타도 허용한다.
 	void PlayDeathEffect(const FGameplayCueParameters& Parameters);
+
+	// 실제로 지상에서 움직이는 몬스터의 발 착지 소리만 재생한다.
+	void PlayMonsterStep(ALMFieldMonsterCharacter* StepMonster, bool bRightFoot);
 
 	// 로컬 회피의 한 실행만 전역 시간 배율을 잠시 소유한다.
 	bool BeginDodgeSlow(UGameplayAbility* _DodgeSlowOwner, int32 _DodgeSlowMontageID, float SlowRate, float SlowSeconds);

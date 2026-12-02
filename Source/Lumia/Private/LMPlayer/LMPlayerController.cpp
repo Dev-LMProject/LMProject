@@ -333,7 +333,7 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 	if (CombatEffects)
 	{
 		// 재생 시 동기 로드 없이 첫 오디오 청크까지 미리 요청한다.
-		for (USoundBase* ReadySound : {CombatEffects->SmallDeathSound.Get(), CombatEffects->MiddleDeathSound.Get()})
+		for (USoundBase* ReadySound : {CombatEffects->SmallDeathSound.Get(), CombatEffects->MiddleDeathSound.Get(), CombatEffects->SmallStepA.Get(), CombatEffects->SmallStepB.Get(), CombatEffects->MiddleStep.Get()})
 			if (ReadySound)
 				UGameplayStatics::PrimeSound(ReadySound);
 		for (const auto& AttackSound : CombatEffects->MonsterAttackSounds)
@@ -386,6 +386,28 @@ void ALMPlayerController::PlayMonsterSound(USoundBase* MonsterSound, const FVect
 	if (!MonsterSound || !CombatEffects || !CombatEffects->MonsterSoundAttenuation.IsValid() || SoundLocation.ContainsNaN() || !FMath::IsFinite(SoundVolume) || SoundVolume <= 0.0f)
 		return;
 	UGameplayStatics::PlaySoundAtLocation(this, MonsterSound, SoundLocation, FRotator::ZeroRotator, FMath::Clamp(SoundVolume, 0.0f, 2.2f), 1.0f, 0.0f, CombatEffects->MonsterSoundAttenuation.Get());
+}
+
+// 발 착지 알림이 블렌드 아웃 중 남아도 정지·공중·사망 상태에서는 소리를 내지 않는다.
+void ALMPlayerController::PlayMonsterStep(ALMFieldMonsterCharacter* StepMonster, bool bRightFoot)
+{
+	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects || IsPaused() || bCinematicMode || !IsValid(StepMonster) || StepMonster->GetWorld() != GetWorld() || StepMonster->IsDead())
+		return;
+	const UCharacterMovementComponent* StepMovement = StepMonster->GetCharacterMovement();
+	if (!StepMovement || !StepMovement->IsMovingOnGround() || StepMonster->GetVelocity().SizeSquared2D() <= 9.0f || StepMonster->IsHitReacting() || StepMonster->IsGroggy())
+		return;
+
+	const ALMFieldMonsterCharacter* StepSettings = StepMonster->GetClass()->GetDefaultObject<ALMFieldMonsterCharacter>();
+	USoundBase* StepSound = nullptr;
+	if (StepSettings->DeathEffect == ELMDeathEffect::Small)
+		StepSound = bRightFoot ? CombatEffects->SmallStepB.Get() : CombatEffects->SmallStepA.Get();
+	else if (StepSettings->DeathEffect == ELMDeathEffect::Middle)
+		StepSound = CombatEffects->MiddleStep.Get();
+
+	const USkeletalMeshComponent* StepMesh = StepMonster->GetMesh();
+	const FName FootName = bRightFoot ? FName(TEXT("foot_r")) : FName(TEXT("foot_l"));
+	const FVector StepLocation = StepMesh && StepMesh->DoesSocketExist(FootName) ? StepMesh->GetSocketLocation(FootName) : StepMonster->GetActorLocation();
+	PlayMonsterSound(StepSound, StepLocation, CombatEffects->MonsterStepVolume);
 }
 
 // 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.

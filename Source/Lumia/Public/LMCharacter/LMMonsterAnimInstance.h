@@ -41,6 +41,9 @@ class LUMIA_API ULMMonsterAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
+	// 이동 애니메이션의 발 착지 알림을 공용 몬스터 사운드로 전달한다.
+	virtual bool HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent) override;
+
 	// 애니메이션 재초기화 시 이전 소유자와 표시 값을 비운다.
 	virtual void NativeInitializeAnimation() override;
 
