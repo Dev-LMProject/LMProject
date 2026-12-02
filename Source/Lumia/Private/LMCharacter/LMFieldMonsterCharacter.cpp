@@ -887,7 +887,7 @@ bool ALMFieldMonsterCharacter::PrepareAttack()
     const auto OnEnded = [this, SavedArea, SavedHandle, Combat, Turn](const FAbilityEndedData& Data)
     {
         if (Data.AbilitySpecHandle == SavedHandle)
-            FinishAttack(SavedArea, Combat, Turn);
+            FinishAttack(SavedArea, Combat, Turn, !Data.bWasCancelled);
     };
 
     AttackEndedHandle = AbilitySystemComponent->OnAbilityEnded.AddWeakLambda(this, OnEnded);
@@ -989,16 +989,16 @@ void ALMFieldMonsterCharacter::StopAttack()
         return;
     }
 
-    FinishAttack(SavedArea, Combat, Turn);
+    FinishAttack(SavedArea, Combat, Turn, false);
 }
 
-// 같은 실행의 종료만 반영하고 해당 공격권을 한 번 반납한다.
-void ALMFieldMonsterCharacter::FinishAttack(TWeakObjectPtr<ALMCombatArea> _RunArea, int64 _RunCombatId, int64 _RunAttackId)
+// 같은 실행의 종료만 반영하고 기본공격의 정상 완료 여부를 영역에 전달한다.
+void ALMFieldMonsterCharacter::FinishAttack(TWeakObjectPtr<ALMCombatArea> _RunArea, int64 _RunCombatId, int64 _RunAttackId, bool bAttackCompleted)
 {
     if (!bAttackRunning || !RunArea.HasSameIndexAndSerialNumber(_RunArea) || RunCombatId != _RunCombatId || RunAttackId != _RunAttackId)
         return;
 
-    // 이번 평타에서 등록한 Notify를 공격권 반환 전에 해제한다.
+    // 다음 공격이 이전 평타의 Notify를 받지 않도록 먼저 해제한다.
     if (UAnimInstance* Anim = AttackNotifyAnim.Get())
         Anim->OnPlayMontageNotifyBegin.RemoveDynamic(this, &ThisClass::HandleAttackSectionNotify);
     AttackNotifyAnim.Reset();
@@ -1015,12 +1015,12 @@ void ALMFieldMonsterCharacter::FinishAttack(TWeakObjectPtr<ALMCombatArea> _RunAr
     RunAttackId = 0;
 
     if (ALMCombatArea* Area = _RunArea.Get())
-        Area->FinishAttackTurn(this, _RunCombatId, _RunAttackId, !bEndingPlay && !bIsDead && IsAliveForCombat());
+        Area->FinishAttackTurn(this, _RunCombatId, _RunAttackId, !bEndingPlay && !bIsDead && IsAliveForCombat(), bAttackCompleted);
 
     // 실제 공격 종료 알림을 받은 시점에 기다리던 패링 후퇴를 시작한다.
     TryStartParryRetreat();
 
-    // 공격권 반납과 후속 처리를 마친 뒤 태스크가 완료되도록 알린다.
+    // 공격권을 처리한 뒤 태스크가 다음 행동을 선택할 수 있도록 알린다.
     OnBasicAttackFinished.Broadcast();
 }
 // 이동과 행동 유지 판정을 함께 제공하고 대상의 자연 소멸도 복귀로 처리한다.
@@ -1219,7 +1219,7 @@ void ALMFieldMonsterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
     Super::EndPlay(EndPlayReason);
 
     // Avatar 연결 해제 이후 남은 실행 기록을 정리한다.
-    FinishAttack(SavedArea, SavedCombat, SavedTurn);
+    FinishAttack(SavedArea, SavedCombat, SavedTurn, false);
 
     if (IsValid(AbilitySystemComponent.Get()))
     {

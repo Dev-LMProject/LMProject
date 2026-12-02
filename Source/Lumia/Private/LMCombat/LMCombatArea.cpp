@@ -728,19 +728,29 @@ bool ALMCombatArea::RequestStopAttackTurn(ALMFieldMonsterCharacter* Monster, int
 	return true;
 }
 
-// 옛 콜백은 옛 기록만 지우고 현재 교전의 빈 정원은 다시 보충한다.
-bool ALMCombatArea::FinishAttackTurn(ALMFieldMonsterCharacter* Monster, int64 _CombatId, int64 AttackId, bool bRequeue)
+// 같은 교전에서 정상 완료한 엘리트는 자리를 유지하고 나머지 공격권은 반납한다.
+bool ALMCombatArea::FinishAttackTurn(ALMFieldMonsterCharacter* Monster, int64 _CombatId, int64 AttackId, bool bRequeue, bool bAttackCompleted)
 {
 	const int32 Index = FindAttackTurn(Monster);
 	if (Index == INDEX_NONE) return false;
 
-	const FLMAttackTurn& Turn = ActiveAttacks[Index];
+	FLMAttackTurn& Turn = ActiveAttacks[Index];
 	if (Turn.CombatId != _CombatId || Turn.AttackId != AttackId) return false;
+
+	const bool bCanRequeue = !bEndingPlay && bIsSight && bRequeue && IsQueueMember(Monster) && Monster->GetTargetPlayer() == TargetPlayer;
+	if (bAttackCompleted && bCanRequeue && !Turn.bStopping && _CombatId == CombatId
+		&& Monster->CanKeepAttackTurn() && IsValid(TargetPlayer) && TargetPlayer->IsAliveForCombat())
+	{
+		// 대기열과 후퇴를 건너뛰되 이전 공격의 지연된 종료가 다음 공격권을 회수하지 못하게 한다.
+		Turn.AttackId = ++NextAttackId;
+		FillAttackSlots();
+		return true;
+	}
 
 	ActiveAttacks.RemoveAt(Index);
 
 	// 대기 항목의 공격 번호가 일치할 때만 실제 반납 위치를 기록한다.
-	if (!bEndingPlay && bIsSight && bRequeue && IsQueueMember(Monster) && Monster->GetTargetPlayer() == TargetPlayer)
+	if (bCanRequeue)
 	{
 		FLMQueueEntry* Entry = AttackQueue.FindByPredicate([Monster](const FLMQueueEntry& Queued) { return Queued.Monster == Monster; });
 		if (!Entry && _CombatId == CombatId)

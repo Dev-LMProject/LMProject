@@ -7,6 +7,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "GameFramework/Pawn.h"
+#include "LMCamera/LMVignetteCameraModifier.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPlayer/LMPlayerController.h"
 
@@ -114,6 +115,16 @@ bool ULMDodgeAbility::TryAvoidDamage()
 
     // 첫 타격을 무효화하기 전에 성공을 저장해 연속 타격도 같은 결과를 보게 한다.
     DodgeState = ELMDodgeState::JustDodged;
+
+    // 플레이어가 처음 타격을 피한 순간에만 재생하며 슬로 모션 설정과 별도로 처리한다.
+    const APawn* DodgePawn = Cast<APawn>(GetAvatarActorFromActorInfo());
+    const APlayerController* DodgePlayer = DodgePawn ? DodgePawn->GetController<APlayerController>() : nullptr;
+    if (DodgePlayer && DodgePlayer->IsLocalPlayerController())
+    {
+        if (ULMScreenEffectCameraModifier* Vignette = ULMScreenEffectCameraModifier::GetScreenEffect(DodgePlayer->PlayerCameraManager, ULMVignetteCameraModifier::StaticClass()))
+            Vignette->PlayEffect(DodgeVignetteStrength, DodgeVignetteSeconds);
+    }
+
     UAnimInstance* const Anim = DodgeAnim.Get();
     const FAnimMontageInstance* const Instance = Anim ? Anim->GetMontageInstanceForID(DodgeMontageInstanceID) : nullptr;
     if (Instance && Instance->Montage && Instance->Montage == GetCurrentMontage())
