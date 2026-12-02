@@ -42,6 +42,7 @@
 #include "Engine/StreamableManager.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMCombat/LMCombatEffectData.h"
+#include "LMCoreSystem/LMPreloadGroup.h"
 #include "LMCombat/LMAttackData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -168,6 +169,12 @@ bool ALMPlayerController::InputKey(const FInputKeyEventArgs& Params)
 void ALMPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	// 맵의 Required 로드 상태는 유지하고 직접 시작한 맵에서도 Optional 음원을 준비한다.
+	if (IsLocalPlayerController() && HackingSoundId.IsValid())
+	{
+		LoadedHackingSoundId = HackingSoundId;
+		HackingSoundLoad = UAssetManager::Get().PreloadPrimaryAssets({LoadedHackingSoundId}, {FName(TEXT("Optional"))}, false, FStreamableDelegate::CreateUObject(this, &ThisClass::FinishLoadingHackingSounds));
+	}
 	if (IsLocalPlayerController() && CombatEffectId.IsValid())
 	{
 		LoadedCombatEffectId = CombatEffectId;
@@ -248,6 +255,11 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (LoadedCombatEffectId.IsValid())
 		UAssetManager::Get().UnloadPrimaryAsset(LoadedCombatEffectId);
 	LoadedCombatEffectId = FPrimaryAssetId();
+	// 이 컨트롤러의 음원 참조만 해제하며 공용 맵 그룹 전체를 Unload하지 않는다.
+	if (HackingSoundLoad)
+		HackingSoundLoad->CancelHandle();
+	HackingSoundLoad.Reset();
+	LoadedHackingSoundId = FPrimaryAssetId();
 	QTEComponent->ResetInputState();
 	
 	// 액터의 Tick·타이머·벽 표시부터 정리하고 남은 화면도 제거한다.
@@ -285,6 +297,22 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+// 애셋 로드 후 스트리밍 음원의 첫 재생 데이터를 미리 요청한다.
+void ALMPlayerController::FinishLoadingHackingSounds()
+{
+	if (bIsEndingPlay) return;
+	const ULMPreloadGroup* SoundGroup = UAssetManager::Get().GetPrimaryAssetObject<ULMPreloadGroup>(LoadedHackingSoundId);
+	if (!SoundGroup)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[LMHackingSound] Check %s and its Optional bundle."), *LoadedHackingSoundId.ToString());
+		return;
+	}
+	// 누락된 선택 음원은 퍼즐 진행을 막지 않고 재생 시점에 생략한다.
+	for (const TSoftObjectPtr<UObject>& SoundAsset : SoundGroup->OptionalAssets)
+		if (USoundBase* ReadySound = Cast<USoundBase>(SoundAsset.Get()))
+			UGameplayStatics::PrimeSound(ReadySound);
 }
 
 // 준비가 끝난 리소스만 사용하며 실패한 첫 타격을 나중에 재생하지 않는다.
