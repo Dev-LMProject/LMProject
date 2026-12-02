@@ -11,6 +11,9 @@ class ULMInteractionComponent;
 class UStaticMeshComponent;
 class UTextRenderComponent;
 class ALMPlayerController;
+class ALMPlayerCameraManager;
+class ULevelSequence;
+class ULevelSequencePlayer;
 class SWidget;
 class USoundBase;
 struct FLMDNALinkState;
@@ -54,6 +57,10 @@ private:
 	// 네 쌍을 모두 복원했을 때 월드 신호와 샘플 배출로 이어 준다.
 	void FinishLinks();
 
+	// 시퀀스 종료·중단 시 이 검사대가 잠근 플레이 조작을 돌려준다.
+	UFUNCTION()
+	void OnRestoreEnded(ULevelSequence* EndedScene, bool bFinished);
+
 	// 연결된 실제 DNA 경로를 따라 신호를 보낸다.
 	void SendPulse();
 
@@ -76,6 +83,12 @@ private:
 	// 맵 사전 로딩 목록에서 준비한 연결 성공음이다.
 	UPROPERTY(EditDefaultsOnly, Category="DNA Puzzle")
 	TSoftObjectPtr<USoundBase> LinkSound;
+
+	UPROPERTY(EditDefaultsOnly, Category="DNA Puzzle")
+	TSoftObjectPtr<ULevelSequence> RestoreScene;
+
+	TWeakObjectPtr<ALMPlayerCameraManager> SceneCamera;
+	TWeakObjectPtr<ULevelSequencePlayer> ScenePlayer;
 
 	TSharedPtr<FLMDNALinkState> LinkState;
 	TArray<UStaticMeshComponent*> Veins;
