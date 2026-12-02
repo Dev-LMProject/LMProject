@@ -67,7 +67,7 @@ void ALMBossMonsterCharacter::BeginPhaseBreak()
 		PhaseQTE = InputController->GetQTEComponent();
 	}
 	// 패링 QTE의 위젯 또는 카메라 콜백 안에서 체력이 소진돼도 정리가 끝난 다음 장면을 시작한다.
-	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartPhaseSequence);
+	PhaseSequenceStartTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartPhaseSequence);
 }
 
 // Boss에는 이 몸체를, Player 역할이 있는 연출에는 실제 전투 중인 플레이어를 연결한다.
@@ -241,6 +241,7 @@ void ALMBossMonsterCharacter::HandlePhaseSequenceEnded(ULevelSequence* Sequence,
 // 화면 취소가 동기로 완료를 알리기 전에 이 보스의 구독과 요청 번호부터 분리한다.
 void ALMBossMonsterCharacter::ClearPhasePrompt()
 {
+	GetWorldTimerManager().ClearTimer(PhaseSequenceStartTimer);
 	ULMQTEComponent* OwnedQTE = PhaseQTE.Get();
 	ALMPlayerCameraManager* OwnedCamera = PhaseCamera.Get();
 	ULevelSequencePlayer* OwnedPlayer = PhaseSequencePlayer.Get();

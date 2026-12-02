@@ -38,6 +38,7 @@ void FLMWeaponHitWindowState::SetEffectTime(float SectionStart, FFrameRate Frame
     EffectTime = LeadSeconds > 0.0f ? FMath::Max(SectionStart, StartTime - LeadSeconds - UE_KINDA_SMALL_NUMBER) : StartTime;
 }
 
+
 // 선행 구간을 건너뛴 실제 Begin은 보충하고 이미 재생한 같은 타는 중복 처리하지 않는다.
 bool FLMWeaponHitWindowState::TakeEffect(float Position, bool bAtWindowBegin)
 {
@@ -52,7 +53,7 @@ bool FLMWeaponHitWindowState::TakeEffect(float Position, bool bAtWindowBegin)
     }
     if (bEffectPlayed) return false;
     bEffectPlayed = true;
-    return true;
+    return true;  
 }
 
 /** 입력만 보관하고 실제 검증과 이벤트 연결은 Activate에서 수행한다. */

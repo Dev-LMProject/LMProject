@@ -8,6 +8,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
@@ -101,10 +102,76 @@ void ALMBossMonsterCharacter::BeginPlay()
 	bCombatReady = !GrantedAttacks.Handles.IsEmpty();
 	if (!bCombatReady) return;
 
+	// 재도전 시 보스가 이동하기 전의 배치 위치와 방향을 복원한다.
+	RetryPose = GetActorTransform();
+
 	// 보스가 있는 월드에서만 미리 읽고, 전투가 끝날 때까지 핸들로 시퀀스를 보관한다.
 	if (!ParryRhythmSequence.IsNull())
 		ParrySequenceLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(ParryRhythmSequence.ToSoftObjectPath());
 	OnCombatReady();
+}
+
+// 사망한 플레이어에게 연결된 전투를 닫고 보스를 첫 교전 직전 상태로 돌린다.
+bool ALMBossMonsterCharacter::ResetForRetry(ALMPlayerCharacter* DeadPlayer)
+{
+	UWorld* RetryWorld = GetWorld();
+	if (!HasAuthority() || !bCombatReady || !IsValid(DeadPlayer) || EncounterPlayer.Get() != DeadPlayer || DeadPlayer->IsAliveForCombat()
+		|| !RetryWorld || RetryWorld->bIsTearingDown || IsActorBeingDestroyed() || RetryPose.ContainsNaN()
+		|| !IsValid(BossASC.Get()) || !IsValid(BossAttributes.Get()) || BossASC->GetAvatarActor() != this
+		|| BossASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
+	{
+		return false;
+	}
+
+	// 종료 콜백이 새 공격이나 페이즈 전환을 시작하지 못하게 교전을 먼저 닫는다.
+	bCombatReady = false;
+	bInPhaseBreak = false;
+	bInPhaseTwo = false;
+	LastDiscardedRun = MeleeRun;
+	EncounterPlayer.Reset();
+	AAIController* BossController = Cast<AAIController>(GetController());
+	if (IsValid(BossController))
+	{
+		if (UBrainComponent* Brain = BossController->FindComponentByClass<UBrainComponent>())
+			Brain->StopLogic(TEXT("Sigillum retry"));
+		BossController->StopMovement();
+		BossController->ClearFocus(EAIFocusPriority::Gameplay);
+	}
+
+	ClearParryRhythm();
+	ClearPhasePrompt();
+	EndParryGroggy();
+	StopMelee(MeleeRun);
+	const FGameplayTagContainer AttackFilter(LMGameplayTags::Ability_Attack);
+	BossASC->CancelAbilities(&AttackFilter);
+	if (ALMPlayerController* PlayerController = Cast<ALMPlayerController>(DeadPlayer->GetController()))
+		PlayerController->SetCombatActive(this, false);
+
+	// 다음 전투는 1페이즈부터 시작하되 이전 공격 번호는 다시 사용하지 않는다.
+	bUsedHealthThreshold = false;
+	bUltimatePending = false;
+	NormalHitCount = 0;
+	UncreditedNormals.Reset();
+	SelectedAttack = nullptr;
+	LastCastAttack = nullptr;
+	PhaseUltimate = nullptr;
+	bPatternStarted = false;
+	MeleeResult = ELMBossMonsterMeleeResult::Failed;
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		Anim->ClearTransitionEvents(BossHitEvent);
+
+	UCharacterMovementComponent* BossMovement = GetCharacterMovement();
+	BossMovement->StopMovementImmediately();
+	SetActorTransform(RetryPose, false, nullptr, ETeleportType::TeleportPhysics);
+	if (IsValid(BossController))
+		BossController->SetControlRotation(RetryPose.Rotator());
+	BossMovement->MaxWalkSpeed = WalkSpeed;
+	BossMovement->SetDefaultMovementMode();
+	BossAttributes->StartNewLife(StartHealth);
+
+	// 새 플레이어가 연결될 때까지 AI는 정지 상태로 둔다.
+	bCombatReady = true;
+	return true;
 }
 
 // 공격·그로기가 이동을 제어하는 동안에는 추격 태스크가 속도를 덮어쓰지 않는다.

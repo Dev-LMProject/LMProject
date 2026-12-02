@@ -105,9 +105,9 @@ void ALMBossMonsterCharacter::HandleParryRhythmFinished(int32 RequestId, ELMQTER
 	ALMPlayerCharacter* ParryingPlayer = EncounterPlayer.Get();
 	if (Result == ELMQTEResult::Success && TotalNotes > 0 && IsValid(ParryingPlayer) && IsValid(ParryRhythmAttackData))
 	{
-		// 성공당 기본 피해의 5%를 더하고 합계만 정수로 반올림한다.
+		// 성공당 기본 피해의 10%를 더하고 합계만 정수로 반올림한다.
 		const double BaseDamage = ParryingPlayer->GetAttackDamage(ParryRhythmAttackData);
-		const double TotalDamage = BaseDamage * (100.0 + 5.0 * Hits) / 100.0;
+		const double TotalDamage = BaseDamage * (100.0 + 10.0 * Hits) / 100.0;
 		if (FMath::IsFinite(TotalDamage) && TotalDamage > 0.0)
 		{
 			const int32 Damage = FMath::RoundToInt32(FMath::Min(TotalDamage, 100000.0));
