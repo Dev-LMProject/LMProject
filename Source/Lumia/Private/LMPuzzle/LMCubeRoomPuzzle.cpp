@@ -19,6 +19,10 @@
 #include "Math/RotationMatrix.h"
 #include "TimerManager.h"
 
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
+
 namespace
 {
     // 보간의 시작과 끝에서 속도를 줄인다.
@@ -28,16 +32,21 @@ namespace
         return Rate * Rate * (3.f - 2.f * Rate);
     }
 
-    // 고정 Y/Z축으로 90도 돌린 뒤 축을 정수 방향에 맞춰 오차를 지운다.
-    FQuat AfterTurn(const FQuat& Before, ELMCubeTurn Direction)
+    // 누적 자세를 월드 Y/Z축으로 90도 돌린 뒤 부모 기준 자세로 돌려준다.
+    FQuat AfterTurn(const FQuat& Before, ELMCubeTurn Direction, const FQuat& RootRotation)
     {
         const bool bTilt = Direction == ELMCubeTurn::Forward || Direction == ELMCubeTurn::Back;
         const bool bReverse = Direction == ELMCubeTurn::Back || Direction == ELMCubeTurn::Left;
         const FVector Axis = bTilt ? FVector::RightVector : FVector::UpVector;
 
-        const FQuat After = FQuat(Axis, FMath::DegreesToRadians(bReverse ? -90.0 : 90.0)) * Before;
+        // 배치 방향이 조작축을 바꾸지 않도록 회전량을 월드 기준으로 옮긴다.
+        const FQuat RootInverse = RootRotation.Inverse();
+        const FQuat WorldBefore = RootRotation * Before * RootInverse;
+        const FQuat WorldAfter = FQuat(Axis, FMath::DegreesToRadians(bReverse ? -90.0 : 90.0)) * WorldBefore;
 
-        return FRotationMatrix::MakeFromXY(After.GetAxisX().GridSnap(1.0), After.GetAxisY().GridSnap(1.0)).ToQuat();
+        // 직각 보정도 월드에서 끝내야 비직각으로 배치한 퍼즐의 자세를 보존한다.
+        const FQuat WorldSnapped = FRotationMatrix::MakeFromXY(WorldAfter.GetAxisX().GridSnap(1.0), WorldAfter.GetAxisY().GridSnap(1.0)).ToQuat();
+        return (RootInverse * WorldSnapped * RootRotation).GetNormalized();
     }
 
     // 한 축 벡터가 가리키는 고정 기준면을 구한다.
@@ -303,7 +312,7 @@ void ALMCubeRoomPuzzle::BeginPlay()
         ViewScale = static_cast<float>(MiniCube->GetStaticMesh()->GetBounds().BoxExtent.GetMax() / FMath::Max(FMath::Abs(FVector::DotProduct(ExitHome.GetLocation() - RoomPivot->GetRelativeLocation(), ExitHome.GetRotation().GetForwardVector())), 1.0));
 
     for (const ELMCubeTurn StartTurn : StartTurns)
-        StartPose = AfterTurn(StartPose, StartTurn);
+        StartPose = AfterTurn(StartPose, StartTurn, GetActorQuat());
 
     Pose = StartPose;
     ApplyPose(Pose, Pose);
@@ -439,7 +448,7 @@ void ALMCubeRoomPuzzle::Turn(ELMCubeTurn Direction)
 {
     if (Phase != ELMPhase::Ready) return;
 
-    NextPose = AfterTurn(Pose, Direction);
+    NextPose = AfterTurn(Pose, Direction, GetActorQuat());
     Phase = ELMPhase::Turning;
     Elapsed = 0.f;
 
@@ -1137,3 +1146,39 @@ void ALMCubeRoomPuzzle::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
     Super::EndPlay(EndPlayReason);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+// 배치 회전과 무관한 월드 축 조작과 완성 자세 복귀를 검사한다.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLMCubeWorldTurnTest, "Lumia.Puzzle.Cube.WorldAxes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// 직각 및 비직각 배치에서 네 입력과 누적 회전의 결과를 비교한다.
+bool FLMCubeWorldTurnTest::RunTest(const FString& Parameters)
+{
+    const ELMCubeTurn Turns[] = {ELMCubeTurn::Forward, ELMCubeTurn::Back, ELMCubeTurn::Left, ELMCubeTurn::Right};
+    const FQuat WorldSteps[] = {FQuat(FVector::RightVector, HALF_PI), FQuat(FVector::RightVector, -HALF_PI), FQuat(FVector::UpVector, -HALF_PI), FQuat(FVector::UpVector, HALF_PI)};
+
+    // 37도 배치는 부모 좌표에서 잘못 직각 보정하는 경우까지 드러낸다.
+    for (const double RootYaw : {0.0, 90.0, 37.0})
+    {
+        const FQuat RootRotation = FRotator(0.0, RootYaw, 0.0).Quaternion();
+        for (int32 TurnIndex = 0; TurnIndex < 4; ++TurnIndex)
+        {
+            const FQuat TurnedPose = AfterTurn(FQuat::Identity, Turns[TurnIndex], RootRotation);
+            const FString CaseName = FString::Printf(TEXT("Yaw %.0f input %d uses world axis"), RootYaw, TurnIndex);
+            TestTrue(CaseName, (RootRotation * TurnedPose).Equals(WorldSteps[TurnIndex] * RootRotation, .0001));
+
+            FQuat FullTurnPose = FQuat::Identity;
+            for (int32 StepIndex = 0; StepIndex < 4; ++StepIndex)
+                FullTurnPose = AfterTurn(FullTurnPose, Turns[TurnIndex], RootRotation);
+            TestTrue(TEXT("Four equal turns restore the authored pose"), FullTurnPose.Equals(FQuat::Identity, .0001));
+        }
+
+        FQuat MixedPose = FQuat::Identity;
+        const ELMCubeTurn RoundTrip[] = {ELMCubeTurn::Forward, ELMCubeTurn::Left, ELMCubeTurn::Forward, ELMCubeTurn::Back, ELMCubeTurn::Right, ELMCubeTurn::Back};
+        for (const ELMCubeTurn MixedTurn : RoundTrip)
+            MixedPose = AfterTurn(MixedPose, MixedTurn, RootRotation);
+        TestTrue(TEXT("StartTurns and their reverse restore the authored pose"), MixedPose.Equals(FQuat::Identity, .0001));
+    }
+    return true;
+}
+#endif
