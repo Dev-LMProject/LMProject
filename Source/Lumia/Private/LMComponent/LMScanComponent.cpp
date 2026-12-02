@@ -43,7 +43,8 @@ bool ULMScanComponent::StartScan()
 
 	StopScan();
 	const TArray<AActor*> Targets = CollectScanTargets(ScanOrigin);
-	if (!PostProcessModifier->StartScanPostProcess(ScanStencilValue, ScanOrigin, ScanRadius))
+	// 플레이어 블루프린트에서 정한 강도를 이번 스캔의 페이드에 사용한다.
+	if (!PostProcessModifier->StartScanWithStrength(ScanStencilValue, ScanOrigin, ScanRadius, ScanVignetteStrength))
 	{
 		return false;
 	}

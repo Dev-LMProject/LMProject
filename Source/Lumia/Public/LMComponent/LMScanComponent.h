@@ -43,6 +43,10 @@ public:
 	// 스캔이 실제로 시작됐을 때 로컬에서 한 번 재생한다. 비워 두면 소리를 생략한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Scan")
 	TSoftObjectPtr<USoundBase> ScanSound;
+
+	// 스캔 파동이 시작할 때의 비네트 강도다. 페이드 시간은 스캔 능력의 ScanDuration을 따른다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Scan|Vignette", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ScanVignetteStrength = 0.55f;
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	UPROPERTY(EditDefaultsOnly, Category = "Scan", meta = (ClampMin = "1.0", Units = "cm"))
