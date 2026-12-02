@@ -311,7 +311,8 @@ void ALMPlayerController::PlayDeathEffect(const FGameplayCueParameters& Paramete
 
 	// 로딩은 기존 Combat 번들에 맡겨 사망 순간 파일을 동기로 읽지 않는다.
 	UNiagaraSystem* DeathSystem = nullptr;
-	switch (DeadMonster->DeathEffect)
+	const ALMFieldMonsterCharacter* DeathSettings = DeadMonster->GetClass()->GetDefaultObject<ALMFieldMonsterCharacter>();
+	switch (DeathSettings->DeathEffect)
 	{
 	case ELMDeathEffect::Small:
 		DeathSystem = CombatEffects->SmallDeath.Get();

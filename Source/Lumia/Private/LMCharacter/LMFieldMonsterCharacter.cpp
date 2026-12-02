@@ -287,19 +287,21 @@ void ALMFieldMonsterCharacter::HandleDamageApplied(float ActualDamage, bool _bIs
 
     /* 기존 사망 가드를 통과한 한 생명당 한 번만 요청한다.
      * BP가 사망 자세를 바꾸기 전에 위치를 확정해 QTE 결정타와 일반 사망을 같이 처리한다. */
-    if (DeathEffect != ELMDeathEffect::None)
+    // BP 전용 설정은 클래스에서 읽어 맵에 남은 이전 인스턴스 값이 기본값을 덮지 않게 한다.
+    const ALMFieldMonsterCharacter* DeathSettings = GetClass()->GetDefaultObject<ALMFieldMonsterCharacter>();
+    if (DeathSettings->DeathEffect != ELMDeathEffect::None)
     {
         FTransform DeathTransform = GetActorTransform();
         const USkeletalMeshComponent* EffectMesh = GetMesh();
-        if (EffectMesh && !DeathEffectSocket.IsNone() && EffectMesh->DoesSocketExist(DeathEffectSocket))
-            DeathTransform = EffectMesh->GetSocketTransform(DeathEffectSocket);
+        if (EffectMesh && !DeathSettings->DeathEffectSocket.IsNone() && EffectMesh->DoesSocketExist(DeathSettings->DeathEffectSocket))
+            DeathTransform = EffectMesh->GetSocketTransform(DeathSettings->DeathEffectSocket);
 
         FGameplayCueParameters DeathCue;
         DeathCue.Instigator = this;
         DeathCue.EffectCauser = this;
         DeathCue.SourceObject = this;
-        DeathCue.Location = DeathTransform.TransformPositionNoScale(DeathEffectOffset);
-        DeathCue.RawMagnitude = DeathEffectScale;
+        DeathCue.Location = DeathTransform.TransformPositionNoScale(DeathSettings->DeathEffectOffset);
+        DeathCue.RawMagnitude = DeathSettings->DeathEffectScale;
         AbilitySystemComponent->ExecuteGameplayCue(LMGameplayTags::Cue_Combat_Death, DeathCue);
     }
 
