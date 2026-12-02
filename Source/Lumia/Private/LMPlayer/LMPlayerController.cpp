@@ -42,6 +42,7 @@
 #include "Engine/StreamableManager.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMCombat/LMCombatEffectData.h"
+#include "LMCoreSystem/LMPreloadGroup.h"
 #include "LMCombat/LMAttackData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -119,6 +120,9 @@ bool ALMPlayerController::CanRegainHealth() const
 // 기존 시네마틱 입력 동작을 유지하면서 회복 감시에 변경을 전달한다.
 void ALMPlayerController::SetCinematicMode(bool bInCinematicMode, bool bAffectsMovement, bool bAffectsTurning)
 {
+	// 인벤토리가 연출의 화면과 입력을 계속 차지하지 않도록 먼저 닫는다.
+	if (bInCinematicMode)
+		ReleaseLoreWidget();
 	Super::SetCinematicMode(bInCinematicMode, bAffectsMovement, bAffectsTurning);
 	OnRegenStateChanged.Broadcast();
 }
@@ -126,6 +130,8 @@ void ALMPlayerController::SetCinematicMode(bool bInCinematicMode, bool bAffectsM
 // 같은 Controller로 새 몸체를 조종해도 이전 보스나 방의 전투를 이어받지 않는다.
 void ALMPlayerController::OnUnPossess()
 {
+	// 월드가 진행되는 인벤토리에서 죽어도 리스폰 후 창과 UI 입력이 남지 않게 한다.
+	ReleaseLoreWidget();
 	ClearPlayerCombat();
 	Super::OnUnPossess();
 	OnRegenStateChanged.Broadcast();
@@ -168,6 +174,12 @@ bool ALMPlayerController::InputKey(const FInputKeyEventArgs& Params)
 void ALMPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	// 맵의 Required 로드 상태는 유지하고 직접 시작한 맵에서도 Optional 음원을 준비한다.
+	if (IsLocalPlayerController() && HackingSoundId.IsValid())
+	{
+		LoadedHackingSoundId = HackingSoundId;
+		HackingSoundLoad = UAssetManager::Get().PreloadPrimaryAssets({LoadedHackingSoundId}, {FName(TEXT("Optional"))}, false, FStreamableDelegate::CreateUObject(this, &ThisClass::FinishLoadingHackingSounds));
+	}
 	if (IsLocalPlayerController() && CombatEffectId.IsValid())
 	{
 		LoadedCombatEffectId = CombatEffectId;
@@ -248,6 +260,11 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (LoadedCombatEffectId.IsValid())
 		UAssetManager::Get().UnloadPrimaryAsset(LoadedCombatEffectId);
 	LoadedCombatEffectId = FPrimaryAssetId();
+	// 이 컨트롤러의 음원 참조만 해제하며 공용 맵 그룹 전체를 Unload하지 않는다.
+	if (HackingSoundLoad)
+		HackingSoundLoad->CancelHandle();
+	HackingSoundLoad.Reset();
+	LoadedHackingSoundId = FPrimaryAssetId();
 	QTEComponent->ResetInputState();
 	
 	// 액터의 Tick·타이머·벽 표시부터 정리하고 남은 화면도 제거한다.
@@ -287,6 +304,22 @@ void ALMPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+// 애셋 로드 후 스트리밍 음원의 첫 재생 데이터를 미리 요청한다.
+void ALMPlayerController::FinishLoadingHackingSounds()
+{
+	if (bIsEndingPlay) return;
+	const ULMPreloadGroup* SoundGroup = UAssetManager::Get().GetPrimaryAssetObject<ULMPreloadGroup>(LoadedHackingSoundId);
+	if (!SoundGroup)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[LMHackingSound] Check %s and its Optional bundle."), *LoadedHackingSoundId.ToString());
+		return;
+	}
+	// 누락된 선택 음원은 퍼즐 진행을 막지 않고 재생 시점에 생략한다.
+	for (const TSoftObjectPtr<UObject>& SoundAsset : SoundGroup->OptionalAssets)
+		if (USoundBase* ReadySound = Cast<USoundBase>(SoundAsset.Get()))
+			UGameplayStatics::PrimeSound(ReadySound);
+}
+
 // 준비가 끝난 리소스만 사용하며 실패한 첫 타격을 나중에 재생하지 않는다.
 void ALMPlayerController::FinishLoadingCombatEffects()
 {
@@ -311,7 +344,8 @@ void ALMPlayerController::PlayDeathEffect(const FGameplayCueParameters& Paramete
 
 	// 로딩은 기존 Combat 번들에 맡겨 사망 순간 파일을 동기로 읽지 않는다.
 	UNiagaraSystem* DeathSystem = nullptr;
-	switch (DeadMonster->DeathEffect)
+	const ALMFieldMonsterCharacter* DeathSettings = DeadMonster->GetClass()->GetDefaultObject<ALMFieldMonsterCharacter>();
+	switch (DeathSettings->DeathEffect)
 	{
 	case ELMDeathEffect::Small:
 		DeathSystem = CombatEffects->SmallDeath.Get();
@@ -945,7 +979,7 @@ void ALMPlayerController::OpenLoreInventory()
 	OpenLoreScreen();
 }
 
-// 로어 화면이 일시정지와 입력을 단독으로 소유하도록 열기와 실패 정리를 묶는다.
+// 로어 화면이 입력과 필요한 일시정지만 소유하도록 열기와 실패 정리를 묶는다.
 bool ALMPlayerController::OpenLoreScreen(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
 {
 	// 시작·종료 중인 QTE도 입력 소유권을 넘기지 않는다.
@@ -968,7 +1002,7 @@ bool ALMPlayerController::OpenLoreScreen(ULMInteractionComponent* LoreInteractio
 	return false;
 }
 
-// 위젯을 등록하고 같은 요청이 유효한 동안에만 일시정지와 입력 전환을 진행한다.
+// 위젯을 등록하고 고정 기록만 일시정지한 뒤 로어 입력으로 전환한다.
 bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
 {
 	const TWeakObjectPtr<ULMInteractionComponent> RequestedInteraction(LoreInteraction);
@@ -1013,8 +1047,9 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	// 실패하거나 도중에 닫혀도 이 창이 바꾼 상태만 복원한다.
 	bMouseCursorBeforeLore = bShowMouseCursor;
 	bHasLoreInputState = true;
-	bPausedByLore = SetPause(true);
-	if (!bPausedByLore || !IsPaused() || !IsSameLoreRequest())
+	// 인벤토리는 게임 시간과 배경음을 유지하고 고정 기록 장치만 월드를 멈춘다.
+	bPausedByLore = bReadInPlace && SetPause(true);
+	if ((bReadInPlace && (!bPausedByLore || !IsPaused())) || !IsSameLoreRequest())
 	{
 		return false;
 	}
