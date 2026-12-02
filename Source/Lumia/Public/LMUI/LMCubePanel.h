@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Engine/TimerHandle.h"
 #include "LMPuzzle/LMCubeRoomPuzzle.h"
 #include "LMCubePanel.generated.h"
 
 class UImage;
 class UMaterialInstanceDynamic;
+class SWindow;
 
 // 실제 큐브의 촬영 화면을 보여 주고 방향키를 퍼즐에 전달한다.
 UCLASS()
@@ -59,6 +61,19 @@ private:
 	TWeakObjectPtr<UWidget> GameHUD;
 	ESlateVisibility OldHUDVisibility = ESlateVisibility::Visible;
 	bool bHUDHidden = false;
+
+	TWeakPtr<SWindow> InputWindow;
+	FDelegateHandle WindowActiveHandle;
+	FTimerHandle InputFocusTimer;
+
+	// 창 활성화와 뷰포트 처리가 끝난 다음 프레임에 입력을 복구한다.
+	void QueueInputFocus();
+
+	// 현재 퍼즐을 표시하는 활성 창에서만 키보드 포커스를 되찾는다.
+	void RestoreInputFocus();
+
+	// 닫힌 퍼즐이 뒤늦게 포커스를 가져가지 않도록 예약과 알림을 해제한다.
+	void StopInputFocus();
 
 	// 화면 생성 실패와 정상 종료 모두 원래 HUD 표시 상태로 돌린다.
 	void RestoreGameHUD();
