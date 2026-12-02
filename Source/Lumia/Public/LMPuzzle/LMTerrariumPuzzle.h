@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "LMInterface/LMInteractable.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMTerrariumPuzzle.generated.h"
 
 class UBoxComponent;
+class USoundBase;
 class ULMInteractionComponent;
 class ALMDNAScanner;
 class ALMTerrariumStory;
@@ -65,6 +67,9 @@ private:
 
 	UPROPERTY(EditInstanceOnly, Category="Terrarium")
 	TArray<TObjectPtr<AActor>> PlateOrder;
+
+	UPROPERTY(EditDefaultsOnly, Category="Terrarium|Sound")
+	TSoftObjectPtr<USoundBase> PlateSound;
 
 	TArray<TObjectPtr<AActor>> PressedPlates;
 	FTimerHandle LightTimer;
