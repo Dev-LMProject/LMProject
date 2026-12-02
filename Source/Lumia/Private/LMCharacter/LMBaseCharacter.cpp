@@ -1,4 +1,5 @@
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Animation/AnimInstance.h"
@@ -87,7 +88,8 @@ void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData
 	}
 	else if (CueTag == LMGameplayTags::Cue_Combat_AttackSound)
 	{
-		if (!Feedback || Feedback->Sound.IsNull()) return;
+		// 일반 몬스터는 공용 전투 DA에서 소리를 고르므로 개체별 소리 설정이 없어도 전달한다.
+		if ((!Feedback || Feedback->Sound.IsNull()) && !IsA<ALMFieldMonsterCharacter>()) return;
 	}
 	else
 		return;

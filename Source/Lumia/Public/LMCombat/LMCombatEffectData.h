@@ -55,6 +55,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Monster Sounds|Death", meta = (ClampMin = "0.0", ClampMax = "2.2"))
 	float MonsterDeathVolume = 1.0f;
 
+	// 기존 물기·왼주먹·오른주먹 공격 DA를 키로 사용해 애니메이션 이름에 의존하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Monster Sounds|Attack", meta = (AssetBundles = "Combat"))
+	TMap<TObjectPtr<ULMAttackData>, TSoftObjectPtr<USoundBase>> MonsterAttackSounds;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Monster Sounds|Attack", meta = (ClampMin = "0.0", ClampMax = "2.2"))
+	float MonsterAttackVolume = 1.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Monster Sounds", meta = (AssetBundles = "Combat"))
 	TSoftObjectPtr<USoundAttenuation> MonsterSoundAttenuation;
 

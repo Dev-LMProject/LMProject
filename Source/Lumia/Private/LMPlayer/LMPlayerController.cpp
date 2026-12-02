@@ -336,6 +336,9 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		for (USoundBase* ReadySound : {CombatEffects->SmallDeathSound.Get(), CombatEffects->MiddleDeathSound.Get()})
 			if (ReadySound)
 				UGameplayStatics::PrimeSound(ReadySound);
+		for (const auto& AttackSound : CombatEffects->MonsterAttackSounds)
+			if (USoundBase* ReadySound = AttackSound.Value.Get())
+				UGameplayStatics::PrimeSound(ReadySound);
 	}
 	if (CombatEffects && ((!CombatEffects->SmallDeath.IsNull() && !CombatEffects->SmallDeath.IsValid()) || (!CombatEffects->MiddleDeath.IsNull() && !CombatEffects->MiddleDeath.IsValid())))
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check death effects in the Combat bundle of %s."), *LoadedCombatEffectId.ToString());
@@ -695,6 +698,15 @@ void ALMPlayerController::PlayAttackFeedback(const ULMAttackData& HitData, const
 	if (!IsValid(StrikeMesh) || !StrikeMesh->DoesSocketExist(StrikeSocket)) return;
 	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_AttackSound)
 	{
+		// 스몰·미들·엘리트의 기존 타격창을 그대로 사용하며 보스의 개별 설정은 유지한다.
+		if (const ALMFieldMonsterCharacter* SoundMonster = Cast<ALMFieldMonsterCharacter>(Parameters.Instigator.Get()))
+		{
+			if (!CombatEffects || SoundMonster->IsDead()) return;
+			const TSoftObjectPtr<USoundBase>* AttackSound = CombatEffects->MonsterAttackSounds.Find(&HitData);
+			if (AttackSound)
+				PlayMonsterSound(AttackSound->Get(), StrikeMesh->GetSocketLocation(StrikeSocket), CombatEffects->MonsterAttackVolume);
+			return;
+		}
 		USoundBase* Sound = Feedback ? Feedback->Sound.Get() : nullptr;
 		if (Sound)
 			UGameplayStatics::SpawnSoundAttached(Sound, StrikeMesh, StrikeSocket, FVector::ZeroVector, EAttachLocation::SnapToTarget, true);
