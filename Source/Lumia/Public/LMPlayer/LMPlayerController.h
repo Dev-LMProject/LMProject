@@ -227,6 +227,17 @@ public:
 	void RefreshCubePanel(ALMCubeRoomPuzzle* Puzzle);
 
 protected:
+	// 모든 해킹 화면에서 공유할 선택 음원을 첫 사용 전에 준비한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Hacking|Sound")
+	FPrimaryAssetId HackingSoundId = FPrimaryAssetId(TEXT("LMPreloadGroup"), TEXT("DA_LM_PreloadMapEnvironment"));
+
+	// 위젯 닫기와 리스폰에는 유지하고 컨트롤러 종료 시 해제한다.
+	TSharedPtr<FStreamableHandle> HackingSoundLoad;
+	FPrimaryAssetId LoadedHackingSoundId;
+
+	// 준비된 해킹 음원의 첫 청크만 요청하며 지난 입력을 뒤늦게 재생하지 않는다.
+	void FinishLoadingHackingSounds();
+
 	// 플레이 중 동기 로드를 하지 않도록 시작 시 Combat 번들을 한 번 요청한다.
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Effects")
 	FPrimaryAssetId CombatEffectId = FPrimaryAssetId(TEXT("LMCombatEffectData"), TEXT("DA_LM_RobotCombatEffects"));
