@@ -89,6 +89,7 @@ int32 FLMDNALinkState::GetCount() const
 void SLMDNALinkView::Construct(const FArguments& Args)
 {
 	LinkState = Args._LinkState;
+	OnLinked = Args._OnLinked;
 	OnCompleted = Args._OnCompleted;
 	OnClosed = Args._OnClosed;
 	check(LinkState.IsValid() && LinkState->Left.Num() == 4);
@@ -292,6 +293,8 @@ FReply SLMDNALinkView::OnMouseButtonUp(const FGeometry& Area, const FPointerEven
 		LastLinkTime = Now;
 		WrongUntil = -1.;
 		if (LinkState->IsComplete()) CompleteTime = Now;
+		// 새 정답 연결에만 알리므로 오답과 중복 입력에는 소리를 내지 않는다.
+		OnLinked.ExecuteIfBound();
 	}
 	else WrongUntil = Now + 1.6;
 	Invalidate(EInvalidateWidgetReason::Paint);

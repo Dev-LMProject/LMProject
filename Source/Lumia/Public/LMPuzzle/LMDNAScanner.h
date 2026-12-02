@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "LMInterface/LMInteractable.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMDNAScanner.generated.h"
 
 class UBoxComponent;
@@ -11,6 +12,7 @@ class UStaticMeshComponent;
 class UTextRenderComponent;
 class ALMPlayerController;
 class SWidget;
+class USoundBase;
 struct FLMDNALinkState;
 
 UCLASS()
@@ -43,6 +45,9 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	// 일시정지된 퍼즐에서도 연결 성공음을 재생한다.
+	void PlayLinkSound();
+
 	// DNA 복원 화면을 닫고 이전 입력을 돌려준다.
 	void CloseView();
 
@@ -67,6 +72,10 @@ private:
 	// 세 글자 서열 네 개는 서로 달라야 하며 A/T/C/G만 사용한다.
 	UPROPERTY(EditDefaultsOnly, EditFixedSize, Category="DNA Puzzle", meta=(DisplayName="DNA Sequences"))
 	TArray<FString> PairCodes = {TEXT("ATG"), TEXT("CCA"), TEXT("GTC"), TEXT("TAC")};
+
+	// 맵 사전 로딩 목록에서 준비한 연결 성공음이다.
+	UPROPERTY(EditDefaultsOnly, Category="DNA Puzzle")
+	TSoftObjectPtr<USoundBase> LinkSound;
 
 	TSharedPtr<FLMDNALinkState> LinkState;
 	TArray<UStaticMeshComponent*> Veins;

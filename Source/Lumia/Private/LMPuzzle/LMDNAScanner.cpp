@@ -12,6 +12,8 @@
 #include "LMPuzzle/LMDNALinkView.h"
 #include "LMPuzzle/LMTerrariumStory.h"
 #include "LMQTE/LMQTEComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -20,6 +22,7 @@
 // 검사대의 어느 쪽에서든 같은 E 상호작용을 제공한다.
 ALMDNAScanner::ALMDNAScanner()
 {
+	LinkSound = FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_DNALink.A_LM_DNALink"));
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stand")));
 	UseZone = CreateDefaultSubobject<UBoxComponent>(TEXT("UseZone"));
 	UseZone->SetupAttachment(RootComponent);
@@ -98,6 +101,7 @@ bool ALMDNAScanner::Interact_Implementation(AActor* Interactor)
 	// 진행은 검사대가 보관하므로 Esc로 닫고 다시 열어도 맞춘 쌍이 남는다.
 	auto Board = SNew(SLMDNALinkView)
 		.LinkState(LinkState)
+		.OnLinked(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::PlayLinkSound))
 		.OnCompleted(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::FinishLinks))
 		.OnClosed(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::CloseView));
 	Screen = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .78f)).Padding(10)
@@ -114,6 +118,14 @@ bool ALMDNAScanner::Interact_Implementation(AActor* Interactor)
 	Player->bShowMouseCursor = true;
 	Player->SetInputMode(Mode);
 	return true;
+}
+
+// 일시정지 중에도 새 연결의 효과음을 한 번 재생한다.
+void ALMDNAScanner::PlayLinkSound()
+{
+	// 미리 준비된 음원만 사용해 입력 순간의 동기 로드를 피한다.
+	if (USoundBase* ReadySound = LinkSound.Get())
+		UGameplayStatics::PlaySound2D(this, ReadySound, 1.f, 1.f, 0.f, nullptr, this, true);
 }
 
 // 이 검사대가 소유한 일시정지와 커서만 되돌린다.
