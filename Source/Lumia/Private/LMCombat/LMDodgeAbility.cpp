@@ -7,8 +7,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "GameFramework/Pawn.h"
-#include "LMCamera/LMPlayerCameraManager.h"
-#include "LMCamera/LMPostProcessCameraModifier.h"
+#include "LMCamera/LMVignetteCameraModifier.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMPlayer/LMPlayerController.h"
 
@@ -122,9 +121,8 @@ bool ULMDodgeAbility::TryAvoidDamage()
     const APlayerController* DodgePlayer = DodgePawn ? DodgePawn->GetController<APlayerController>() : nullptr;
     if (DodgePlayer && DodgePlayer->IsLocalPlayerController())
     {
-        const ALMPlayerCameraManager* DodgeCamera = Cast<ALMPlayerCameraManager>(DodgePlayer->PlayerCameraManager);
-        if (ULMPostProcessCameraModifier* ScreenEffect = DodgeCamera ? DodgeCamera->GetPostProcessModifier() : nullptr)
-            ScreenEffect->PlayVignette();
+        if (ULMScreenEffectCameraModifier* Vignette = ULMScreenEffectCameraModifier::GetScreenEffect(DodgePlayer->PlayerCameraManager, ULMVignetteCameraModifier::StaticClass()))
+            Vignette->PlayEffect(DodgeVignetteStrength, DodgeVignetteSeconds);
     }
 
     UAnimInstance* const Anim = DodgeAnim.Get();

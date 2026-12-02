@@ -32,6 +32,13 @@ public:
     virtual void CancelAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateCancelAbility) override;
 
 protected:
+    // 저스트 회피 성공 직후 화면 가장자리를 어둡게 하는 강도다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge|Vignette", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float DodgeVignetteStrength = 0.9f;
+
+    // 슬로 모션과 별개로 비네트가 사라질 때까지의 실제 시간이다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge|Vignette", meta = (ClampMin = "0.0", Units = "s"))
+    float DodgeVignetteSeconds = 0.3f;
 
     // 전체 월드와 플레이어가 함께 느려지는 배율이며 1이면 슬로를 사용하지 않는다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Dodge|Slow Motion", meta = (ClampMin = "0.05", ClampMax = "1.0"))
