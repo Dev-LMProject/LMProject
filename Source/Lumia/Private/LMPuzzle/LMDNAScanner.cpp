@@ -8,10 +8,17 @@
 #include "TimerManager.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PawnMovementComponent.h"
+#include "LMCamera/LMPlayerCameraManager.h"
+#include "LevelSequence.h"
+#include "LevelSequencePlayer.h"
+#include "MovieScene.h"
 #include "LMPlayer/LMPlayerController.h"
 #include "LMPuzzle/LMDNALinkView.h"
 #include "LMPuzzle/LMTerrariumStory.h"
 #include "LMQTE/LMQTEComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -20,6 +27,8 @@
 // 검사대의 어느 쪽에서든 같은 E 상호작용을 제공한다.
 ALMDNAScanner::ALMDNAScanner()
 {
+	LinkSound = FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_DNALink.A_LM_DNALink"));
+	RestoreScene = FSoftObjectPath(TEXT("/Game/_Sequence/LS_LM_DNARestore.LS_LM_DNARestore"));
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stand")));
 	UseZone = CreateDefaultSubobject<UBoxComponent>(TEXT("UseZone"));
 	UseZone->SetupAttachment(RootComponent);
@@ -98,6 +107,7 @@ bool ALMDNAScanner::Interact_Implementation(AActor* Interactor)
 	// 진행은 검사대가 보관하므로 Esc로 닫고 다시 열어도 맞춘 쌍이 남는다.
 	auto Board = SNew(SLMDNALinkView)
 		.LinkState(LinkState)
+		.OnLinked(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::PlayLinkSound))
 		.OnCompleted(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::FinishLinks))
 		.OnClosed(FSimpleDelegate::CreateUObject(this, &ALMDNAScanner::CloseView));
 	Screen = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, .78f)).Padding(10)
@@ -114,6 +124,14 @@ bool ALMDNAScanner::Interact_Implementation(AActor* Interactor)
 	Player->bShowMouseCursor = true;
 	Player->SetInputMode(Mode);
 	return true;
+}
+
+// 일시정지 중에도 새 연결의 효과음을 한 번 재생한다.
+void ALMDNAScanner::PlayLinkSound()
+{
+	// 미리 준비된 음원만 사용해 입력 순간의 동기 로드를 피한다.
+	if (USoundBase* ReadySound = LinkSound.Get())
+		UGameplayStatics::PlaySound2D(this, ReadySound, 1.f, 1.f, 0.f, nullptr, this, true);
 }
 
 // 이 검사대가 소유한 일시정지와 커서만 되돌린다.
@@ -140,10 +158,47 @@ void ALMDNAScanner::CloseView()
 void ALMDNAScanner::FinishLinks()
 {
 	if (!Screen || bSolved || !LinkState.IsValid() || !LinkState->IsComplete()) return;
+	ALMPlayerController* Player = Viewer.Get();
 	CloseView();
 	GetWorldTimerManager().ClearTimer(PulseTimer);
 	Link->SetVisibility(true);
+	ULevelSequence* ReadyScene = RestoreScene.Get();
+	ALMPlayerCameraManager* Camera = Player ? Cast<ALMPlayerCameraManager>(Player->PlayerCameraManager) : nullptr;
+	const UMovieScene* Scene = ReadyScene ? ReadyScene->GetMovieScene() : nullptr;
+	if (Camera && !Camera->IsSequenceCameraActive() && Scene && Scene->FindMarkedFrameByLabel(TEXT("Filled")) != INDEX_NONE && Scene->FindMarkedFrameByLabel(TEXT("Capsule")) != INDEX_NONE)
+	{
+		// 검사대의 실제 위치에 카메라를 붙이고, 신호가 끝날 때까지 첫 샷을 유지한다.
+		SceneCamera = Camera;
+		Camera->OnSequenceEnded.AddUniqueDynamic(this, &ThisClass::OnRestoreEnded);
+		Player->FlushPressedKeys();
+		Player->SetCinematicMode(true, false, true, true, true);
+		if (APawn* Body = Player->GetPawn())
+			if (UPawnMovementComponent* Move = Body->GetMovementComponent()) Move->StopMovementImmediately();
+		TMap<FName, AActor*> Bindings;
+		Bindings.Add(TEXT("Scanner"), this);
+		if (Camera->PlayBoundSequence(ReadyScene, Bindings))
+		{
+			ScenePlayer = Camera->GetActiveSequencePlayer();
+			ScenePlayer->PlayTo(FMovieSceneSequencePlaybackParams(FString(TEXT("Filled")), EUpdatePositionMethod::Play), FMovieSceneSequencePlayToParams());
+		}
+		else
+			OnRestoreEnded(ReadyScene, false);
+	}
 	SendPulse();
+}
+
+// 카메라 매니저가 기본 시점을 돌려준 뒤 이동·회전 입력과 HUD를 복구한다.
+void ALMDNAScanner::OnRestoreEnded(ULevelSequence* EndedScene, bool bFinished)
+{
+	if (EndedScene != RestoreScene.Get()) return;
+	if (ALMPlayerCameraManager* Camera = SceneCamera.Get())
+	{
+		Camera->OnSequenceEnded.RemoveDynamic(this, &ThisClass::OnRestoreEnded);
+		if (APlayerController* Player = Camera->GetOwningPlayerController())
+			Player->SetCinematicMode(false, false, true, true, true);
+	}
+	ScenePlayer.Reset();
+	SceneCamera.Reset();
 }
 
 // 맵을 떠나면 열린 검사 화면도 함께 제거한다.
@@ -151,6 +206,12 @@ void ALMDNAScanner::EndPlay(const EEndPlayReason::Type Reason)
 {
 	CloseView();
 	GetWorldTimerManager().ClearTimer(PulseTimer);
+	// 다른 연출을 중단하지 않고 이 검사대가 시작한 재생기만 정리한다.
+	ALMPlayerCameraManager* Camera = SceneCamera.Get();
+	ULevelSequencePlayer* OwnedPlayer = ScenePlayer.Get();
+	OnRestoreEnded(RestoreScene.Get(), false);
+	if (Camera && OwnedPlayer && Camera->GetActiveSequencePlayer() == OwnedPlayer)
+		Camera->StopCameraEffect();
 	Super::EndPlay(Reason);
 }
 
@@ -223,6 +284,13 @@ void ALMDNAScanner::FinishPulse()
 	if (bSolved)
 	{
 		Interaction->InteractionName = NSLOCTEXT("LMTerrarium", "TakeDNA", "DNA 샘플 수령");
+		// 빛이 모두 찬 실제 완료 시점에 배출 샷으로 넘어가고 기존 캡슐 동작을 시작한다.
+		if (ULevelSequencePlayer* RestorePlayer = ScenePlayer.Get())
+		{
+			RestorePlayer->Pause();
+			RestorePlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(FString(TEXT("Capsule")), EUpdatePositionMethod::Jump));
+			RestorePlayer->Play();
+		}
 		OnSpecimenVerified.Broadcast();
 	}
 	else

@@ -14,6 +14,7 @@
 #include "GameFramework/Pawn.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LMUI/LMLoreData.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -63,6 +64,22 @@ ALMTerrariumStory::ALMTerrariumStory()
 	Water = CreateDefaultSubobject<UAudioComponent>(TEXT("Water"));
 	Water->SetupAttachment(Entrance);
 	Water->bAutoActivate = false;
+	// 자막 전자음은 거리와 무관하게 들리고 게임을 멈추면 자막과 함께 멈춘다.
+	GuideVoice = CreateDefaultSubobject<UAudioComponent>(TEXT("GuideVoice"));
+	GuideVoice->SetupAttachment(Entrance);
+	GuideVoice->bAutoActivate = false;
+	GuideVoice->bAllowSpatialization = false;
+	GuideVoice->bIsUISound = false;
+	GuideSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_TerrariumGuide.A_LM_TerrariumGuide")));
+	// 배양음은 기존 설비와 같은 거리 감쇠를 사용하고 캡슐 투입 때만 켠다.
+	CultureAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("CultureAudio"));
+	CultureAudio->SetupAttachment(Entrance);
+	CultureAudio->bAutoActivate = false;
+	CultureAudio->bIsUISound = false;
+	CultureAudio->bOverrideAttenuation = true;
+	CultureAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(300.f, 0.f, 0.f);
+	CultureAudio->AttenuationOverrides.FalloffDistance = 1750.f;
+	CultureSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMEnvironment/A_LM_CultureFill.A_LM_CultureFill")));
 }
 
 // 보존 중인 표본은 준비 위치에 두고 관측 계통만 정지시킨다.
@@ -155,7 +172,13 @@ void ALMTerrariumStory::StartReveal()
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(true);
 	if (Water->Sound) Water->FadeIn(1.4f);
-	if (Speech.IsValid()) Speech->SetText(FText());
+	ClearLine();
+	// 감압판 성공 때 한 번 시작하고 문장이 바뀌어도 같은 반복 재생을 유지한다.
+	if (IsValid(RevealReading) && !RevealReading->Lines.IsEmpty() && GuideSound.IsValid())
+	{
+		GuideVoice->SetSound(GuideSound.Get());
+		GuideVoice->FadeIn(0.05f);
+	}
 	GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, ShutterSeconds, false);
 }
 
@@ -170,7 +193,11 @@ void ALMTerrariumStory::AdvanceReading()
 		GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, 1.7f, false);
 		return;
 	}
-	if (bRecovery || !IsValid(RevealReading) || RevealReading->Lines.IsEmpty()) return;
+	if (bRecovery || !IsValid(RevealReading) || RevealReading->Lines.IsEmpty())
+	{
+		GuideVoice->FadeOut(0.1f, 0.f);
+		return;
+	}
 	if (bShowingReading) ++ReadingIndex;
 	bShowingReading = false;
 	if (RevealReading->Lines.IsValidIndex(ReadingIndex))
@@ -182,6 +209,7 @@ void ALMTerrariumStory::AdvanceReading()
 		return;
 	}
 	bRecovery = true;
+	GuideVoice->FadeOut(0.1f, 0.f);
 	if (SampleStage == ESampleStage::Carried)
 		ShowLine(LOCTEXT("CultureGoal", "배양 전력이 복구되었습니다. 배양 장치에 DNA 샘플을 넣으세요. 보존 기록은 옆 모니터에서 다시 읽을 수 있습니다."), true);
 }
@@ -242,6 +270,13 @@ ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* De
             SampleStage = ESampleStage::Culturing;
             CultureProgress = 0.f;
             ShowCapsule(CultureSample, true);
+            // 실제 투입이 승인된 순간에만 미리 준비된 배양음을 재생한다.
+            if (USoundBase* ReadySound = CultureSound.Get())
+            {
+                CultureAudio->SetWorldLocation(CultureSample->GetActorLocation());
+                CultureAudio->SetSound(ReadySound);
+                CultureAudio->FadeIn(0.05f);
+            }
             UpdateCulture();
             SetActorTickEnabled(true);
             ShowLine(LOCTEXT("CultureStarted", "DNA 샘플 투입 완료. 보존된 유전 정보를 바탕으로 유기체 배양을 시작합니다."), true);
@@ -266,6 +301,7 @@ void ALMTerrariumStory::Tick(float DeltaSeconds)
     {
         SetActorTickEnabled(false);
         SampleStage = ESampleStage::Carried;
+        CultureAudio->FadeOut(0.1f, 0.f);
         return;
     }
     CultureProgress = FMath::Clamp(CultureProgress + DeltaSeconds / FMath::Max(0.1f, CultureSeconds), 0.f, 1.f);
@@ -273,6 +309,8 @@ void ALMTerrariumStory::Tick(float DeltaSeconds)
     {
         SetActorTickEnabled(false);
         SampleStage = ESampleStage::Stable;
+        // 음원 길이가 아니라 실제 100% 완료 판정에 맞춰 배양음을 끝낸다.
+        CultureAudio->FadeOut(0.1f, 0.f);
         ShowLine(LOCTEXT("CultureStable", "배양 안정. 유기체 복원의 가능성을 확인했습니다. E로 복원 기록을 확보하세요."), true);
     }
     UpdateCulture();
@@ -295,6 +333,7 @@ void ALMTerrariumStory::UpdateCulture()
 // 가이드와 연출 대사를 화면 상단 중앙에 같은 형식으로 표시하며 작은 화면에서는 축소한다.
 void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 {
+	ClearLine();
 	UGameViewportClient* View = GetWorld()->GetGameViewport();
 	if (!View) return;
 	if (bGoal && bRevealed && !bRecovery)
@@ -316,7 +355,14 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 	}
 	Speech->SetColorAndOpacity(bGoal ? FLinearColor(.50f,.90f,1.f) : FLinearColor::White);
 	Speech->SetText(Message);
-	GetWorldTimerManager().SetTimer(SpeechTimer, FTimerDelegate::CreateWeakLambda(this, [this] { Speech->SetText(FText()); }), CaptionSeconds, false);
+	GetWorldTimerManager().SetTimer(SpeechTimer, this, &ThisClass::ClearLine, CaptionSeconds, false);
+}
+
+// 문구만 지워 가이드 반복음이 자막마다 다시 시작되지 않게 한다.
+void ALMTerrariumStory::ClearLine()
+{
+	GetWorldTimerManager().ClearTimer(SpeechTimer);
+	if (Speech.IsValid()) Speech->SetText(FText());
 }
 
 // 레벨 밖에 자막이 남지 않게 뷰포트 연결과 지연 안내를 해제한다.
@@ -328,7 +374,9 @@ void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
 			Reader->OnLoreOpened.RemoveAll(this);
 	}
-	GetWorldTimerManager().ClearTimer(SpeechTimer);
+	ClearLine();
+	GuideVoice->Stop();
+	CultureAudio->Stop();
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (Captions.IsValid())
 		if (UGameViewportClient* View = GetWorld()->GetGameViewport())
