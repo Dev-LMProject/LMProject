@@ -14,6 +14,7 @@
 #include "GameFramework/Pawn.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LMUI/LMLoreData.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -63,6 +64,13 @@ ALMTerrariumStory::ALMTerrariumStory()
 	Water = CreateDefaultSubobject<UAudioComponent>(TEXT("Water"));
 	Water->SetupAttachment(Entrance);
 	Water->bAutoActivate = false;
+	// 자막 전자음은 거리와 무관하게 들리고 게임을 멈추면 자막과 함께 멈춘다.
+	GuideVoice = CreateDefaultSubobject<UAudioComponent>(TEXT("GuideVoice"));
+	GuideVoice->SetupAttachment(Entrance);
+	GuideVoice->bAutoActivate = false;
+	GuideVoice->bAllowSpatialization = false;
+	GuideVoice->bIsUISound = false;
+	GuideSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_TerrariumGuide.A_LM_TerrariumGuide")));
 }
 
 // 보존 중인 표본은 준비 위치에 두고 관측 계통만 정지시킨다.
@@ -155,7 +163,7 @@ void ALMTerrariumStory::StartReveal()
 	for (ALight* Lamp : ObservationLights)
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(true);
 	if (Water->Sound) Water->FadeIn(1.4f);
-	if (Speech.IsValid()) Speech->SetText(FText());
+	ClearLine();
 	GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, ShutterSeconds, false);
 }
 
@@ -295,6 +303,7 @@ void ALMTerrariumStory::UpdateCulture()
 // 가이드와 연출 대사를 화면 상단 중앙에 같은 형식으로 표시하며 작은 화면에서는 축소한다.
 void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 {
+	ClearLine();
 	UGameViewportClient* View = GetWorld()->GetGameViewport();
 	if (!View) return;
 	if (bGoal && bRevealed && !bRecovery)
@@ -316,7 +325,21 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 	}
 	Speech->SetColorAndOpacity(bGoal ? FLinearColor(.50f,.90f,1.f) : FLinearColor::White);
 	Speech->SetText(Message);
-	GetWorldTimerManager().SetTimer(SpeechTimer, FTimerDelegate::CreateWeakLambda(this, [this] { Speech->SetText(FText()); }), CaptionSeconds, false);
+	// 감압판 정답 후 흰색 해설에만 미리 읽어 둔 전자음을 붙인다.
+	if (!bGoal && bShowingReading && GuideSound.IsValid())
+	{
+		GuideVoice->SetSound(GuideSound.Get());
+		GuideVoice->Play();
+	}
+	GetWorldTimerManager().SetTimer(SpeechTimer, this, &ThisClass::ClearLine, CaptionSeconds, false);
+}
+
+// 자막 종료와 교체가 같은 경로로 소리까지 정리하게 한다.
+void ALMTerrariumStory::ClearLine()
+{
+	GetWorldTimerManager().ClearTimer(SpeechTimer);
+	GuideVoice->Stop();
+	if (Speech.IsValid()) Speech->SetText(FText());
 }
 
 // 레벨 밖에 자막이 남지 않게 뷰포트 연결과 지연 안내를 해제한다.
@@ -328,7 +351,7 @@ void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		if (ULMInteractionComponent* Reader = Record->FindComponentByClass<ULMInteractionComponent>())
 			Reader->OnLoreOpened.RemoveAll(this);
 	}
-	GetWorldTimerManager().ClearTimer(SpeechTimer);
+	ClearLine();
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (Captions.IsValid())
 		if (UGameViewportClient* View = GetWorld()->GetGameViewport())
