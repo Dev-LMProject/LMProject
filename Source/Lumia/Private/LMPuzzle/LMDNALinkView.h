@@ -25,6 +25,7 @@ class SLMDNALinkView : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SLMDNALinkView) {}
 		SLATE_ARGUMENT(TSharedPtr<FLMDNALinkState>, LinkState)
+		SLATE_EVENT(FSimpleDelegate, OnLinked)
 		SLATE_EVENT(FSimpleDelegate, OnCompleted)
 		SLATE_EVENT(FSimpleDelegate, OnClosed)
 	SLATE_END_ARGS()
@@ -59,6 +60,7 @@ private:
 	void Close();
 
 	TSharedPtr<FLMDNALinkState> LinkState;
+	FSimpleDelegate OnLinked;
 	FSimpleDelegate OnCompleted;
 	FSimpleDelegate OnClosed;
 	FVector2f Pointer = FVector2f::ZeroVector;

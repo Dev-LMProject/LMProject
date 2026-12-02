@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "LMInterface/LMInteractable.h"
+#include "UObject/SoftObjectPtr.h"
 #include "LMTerrariumStory.generated.h"
 
 class ALight;
 class UBoxComponent;
 class ULMLoreData;
 class UAudioComponent;
+class USoundBase;
 class UTextRenderComponent;
 class STextBlock;
 
@@ -53,6 +55,8 @@ private:
 	void SetArchivePage(int32 Page) const;
 	// 한 번에 한 문장만 표시하고 플레이어 행동이 끝나면 공개 해설을 이어 간다.
 	void ShowLine(const FText& Message, bool bGoal = false);
+	// 문구만 지워 문장 전환이 전체 안내의 반복음을 끊지 않게 한다.
+	void ClearLine();
 	// 배양 진행도를 챔버 머티리얼과 표시기에 함께 반영한다.
 	void UpdateCulture();
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
@@ -61,6 +65,14 @@ private:
 	TObjectPtr<UAudioComponent> Pump;
 	UPROPERTY(VisibleAnywhere, Category="Presentation")
 	TObjectPtr<UAudioComponent> Water;
+	UPROPERTY(VisibleAnywhere, Category="Presentation")
+	TObjectPtr<UAudioComponent> GuideVoice;
+	UPROPERTY(EditAnywhere, Category="Presentation")
+	TSoftObjectPtr<USoundBase> GuideSound;
+	UPROPERTY(VisibleAnywhere, Category="Presentation")
+	TObjectPtr<UAudioComponent> CultureAudio;
+	UPROPERTY(EditAnywhere, Category="Presentation")
+	TSoftObjectPtr<USoundBase> CultureSound;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TObjectPtr<AActor> Capsule;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
