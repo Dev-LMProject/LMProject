@@ -120,6 +120,9 @@ bool ALMPlayerController::CanRegainHealth() const
 // 기존 시네마틱 입력 동작을 유지하면서 회복 감시에 변경을 전달한다.
 void ALMPlayerController::SetCinematicMode(bool bInCinematicMode, bool bAffectsMovement, bool bAffectsTurning)
 {
+	// 인벤토리가 연출의 화면과 입력을 계속 차지하지 않도록 먼저 닫는다.
+	if (bInCinematicMode)
+		ReleaseLoreWidget();
 	Super::SetCinematicMode(bInCinematicMode, bAffectsMovement, bAffectsTurning);
 	OnRegenStateChanged.Broadcast();
 }
@@ -127,6 +130,8 @@ void ALMPlayerController::SetCinematicMode(bool bInCinematicMode, bool bAffectsM
 // 같은 Controller로 새 몸체를 조종해도 이전 보스나 방의 전투를 이어받지 않는다.
 void ALMPlayerController::OnUnPossess()
 {
+	// 월드가 진행되는 인벤토리에서 죽어도 리스폰 후 창과 UI 입력이 남지 않게 한다.
+	ReleaseLoreWidget();
 	ClearPlayerCombat();
 	Super::OnUnPossess();
 	OnRegenStateChanged.Broadcast();
@@ -974,7 +979,7 @@ void ALMPlayerController::OpenLoreInventory()
 	OpenLoreScreen();
 }
 
-// 로어 화면이 일시정지와 입력을 단독으로 소유하도록 열기와 실패 정리를 묶는다.
+// 로어 화면이 입력과 필요한 일시정지만 소유하도록 열기와 실패 정리를 묶는다.
 bool ALMPlayerController::OpenLoreScreen(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
 {
 	// 시작·종료 중인 QTE도 입력 소유권을 넘기지 않는다.
@@ -997,7 +1002,7 @@ bool ALMPlayerController::OpenLoreScreen(ULMInteractionComponent* LoreInteractio
 	return false;
 }
 
-// 위젯을 등록하고 같은 요청이 유효한 동안에만 일시정지와 입력 전환을 진행한다.
+// 위젯을 등록하고 고정 기록만 일시정지한 뒤 로어 입력으로 전환한다.
 bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInteraction, ULMLoreData* LoreData)
 {
 	const TWeakObjectPtr<ULMInteractionComponent> RequestedInteraction(LoreInteraction);
@@ -1042,8 +1047,9 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	// 실패하거나 도중에 닫혀도 이 창이 바꾼 상태만 복원한다.
 	bMouseCursorBeforeLore = bShowMouseCursor;
 	bHasLoreInputState = true;
-	bPausedByLore = SetPause(true);
-	if (!bPausedByLore || !IsPaused() || !IsSameLoreRequest())
+	// 인벤토리는 게임 시간과 배경음을 유지하고 고정 기록 장치만 월드를 멈춘다.
+	bPausedByLore = bReadInPlace && SetPause(true);
+	if ((bReadInPlace && (!bPausedByLore || !IsPaused())) || !IsSameLoreRequest())
 	{
 		return false;
 	}
