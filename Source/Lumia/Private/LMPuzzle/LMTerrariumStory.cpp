@@ -292,7 +292,7 @@ void ALMTerrariumStory::UpdateCulture()
         CultureReadout->SetText(bPowerReady ? LOCTEXT("CultureReady", "전력 정상 / E DNA 샘플 투입") : LOCTEXT("CultureNoPower", "배양 전력 대기"));
 }
 
-// 넓이가 작은 화면에서도 비율을 맞추며 로어 UI보다 아래에 입력을 받지 않는 자막을 둔다.
+// 가이드와 연출 대사를 화면 상단 중앙에 같은 형식으로 표시하며 작은 화면에서는 축소한다.
 void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 {
 	UGameViewportClient* View = GetWorld()->GetGameViewport();
@@ -307,7 +307,7 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 	{
 		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", 23);
 		Captions = SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
-			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(28,0,28,86)
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(28,86,28,0)
 			[SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
 			 [SNew(SBox).WidthOverride(910)
 			  [SAssignNew(Speech, STextBlock).Font(Font).WrapTextAt(910).Justification(ETextJustify::Center)
