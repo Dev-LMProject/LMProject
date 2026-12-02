@@ -3,6 +3,25 @@
 #include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMCharacter/LMFieldMonsterCharacter.h"
 #include "LMGameplayTags/LMGameplayTags.h"
+#include "Animation/AnimTypes.h"
+#include "Kismet/GameplayStatics.h"
+#include "LMPlayer/LMPlayerController.h"
+
+// 이름만 저장한 발 착지 알림을 처리하므로 애니메이션마다 음원 파일을 중복 지정하지 않는다.
+bool ULMMonsterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
+{
+	if (Super::HandleNotify(AnimNotifyEvent)) return true;
+	const bool bRightFoot = AnimNotifyEvent.NotifyName == TEXT("LM_MonsterStepRight");
+	if (!bRightFoot && AnimNotifyEvent.NotifyName != TEXT("LM_MonsterStepLeft")) return false;
+
+	ALMFieldMonsterCharacter* StepMonster = Cast<ALMFieldMonsterCharacter>(TryGetPawnOwner());
+	if (IsValid(StepMonster))
+	{
+		if (ALMPlayerController* LocalPlayer = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(StepMonster, 0)))
+			LocalPlayer->PlayMonsterStep(StepMonster, bRightFoot);
+	}
+	return true;
+}
 
 // 애니메이션 재초기화 시 이전 소유자와 표시 값을 비운다.
 void ULMMonsterAnimInstance::NativeInitializeAnimation()

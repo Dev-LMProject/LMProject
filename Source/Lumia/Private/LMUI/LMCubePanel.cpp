@@ -162,13 +162,14 @@ FReply ULMCubePanel::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const F
 
     const FKey Pressed = InKeyEvent.GetKey();
 
-    if (Pressed == EKeys::Up)
+    // 현재 회전 방향을 유지하면서 조작 키를 WASD로 바꾼다.
+    if (Pressed == EKeys::W)
         Puzzle->Turn(ELMCubeTurn::Back);
-    else if (Pressed == EKeys::Down)
+    else if (Pressed == EKeys::S)
         Puzzle->Turn(ELMCubeTurn::Forward);
-    else if (Pressed == EKeys::Left)
+    else if (Pressed == EKeys::A)
         Puzzle->Turn(ELMCubeTurn::Left);
-    else if (Pressed == EKeys::Right)
+    else if (Pressed == EKeys::D)
         Puzzle->Turn(ELMCubeTurn::Right);
     else if (Pressed == EKeys::BackSpace)
         Puzzle->RequestLeave();

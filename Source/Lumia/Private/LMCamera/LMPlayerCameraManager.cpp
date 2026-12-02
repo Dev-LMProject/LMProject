@@ -265,13 +265,6 @@ void ALMPlayerCameraManager::UpdateCamera(float DeltaTime)
 // 휠 줌과 포커스 대상을 바꾸지 않고 최종 화면에만 짧은 강조를 더한다.
 void ALMPlayerCameraManager::StartParryView(AActor* Target, float _ParryZoom, float _ParryViewSeconds, float _ParryAimAngle)
 {
-	const ALMPlayerController* ViewController = Cast<ALMPlayerController>(PCOwner);
-	// 다른 적의 락온을 패링 줌 때문에 화면 밖으로 밀어 해제시키지 않는다.
-	if (ViewController && ViewController->IsLockOn() && ViewController->GetFocusTarget() != Target)
-	{
-		StopParryView();
-		return;
-	}
 	if (bEndingCamera || IsSequenceCameraActive() || !IsValid(Target) || !FMath::IsFinite(_ParryZoom) || !FMath::IsFinite(_ParryViewSeconds) || !FMath::IsFinite(_ParryAimAngle))
 		return;
 	ParryViewTarget = Target;
@@ -295,10 +288,8 @@ void ALMPlayerCameraManager::ApplyCameraModifiers(float DeltaTime, FMinimalViewI
 	{
 		const ALMBaseCharacter* Enemy = Cast<ALMBaseCharacter>(ParryViewTarget.Get());
 		const ALMBaseCharacter* Viewer = PCOwner ? Cast<ALMBaseCharacter>(PCOwner->GetPawn()) : nullptr;
-		const ALMPlayerController* ViewController = Cast<ALMPlayerController>(PCOwner);
-		const bool bOtherLock = ViewController && ViewController->IsLockOn() && ViewController->GetFocusTarget() != Enemy;
 		const double Elapsed = FPlatformTime::Seconds() - ParryViewStartTime;
-		if (!IsValid(Enemy) || !Enemy->IsAliveForCombat() || !IsValid(Viewer) || !Viewer->IsAliveForCombat() || bOtherLock || PCOwner->IsPaused() || PCOwner->GetViewTarget() != Viewer || IsSequenceCameraActive() || Elapsed >= ParryViewSeconds)
+		if (!IsValid(Enemy) || !Enemy->IsAliveForCombat() || !IsValid(Viewer) || !Viewer->IsAliveForCombat() || PCOwner->IsPaused() || PCOwner->GetViewTarget() != Viewer || IsSequenceCameraActive() || Elapsed >= ParryViewSeconds)
 			StopParryView();
 		else
 		{
