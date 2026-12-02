@@ -332,7 +332,7 @@ void ALMPlayerCharacter::RequestRecoveryCancel()
     if (HasMoveInput())
     {
         if (ULMDodgeAbility* const Dodge = Cast<ULMDodgeAbility>(ASC->GetAnimatingAbility()))
-            Dodge->FinishRecoveryOnMove();
+            Dodge->FinishRecoveryOnInput();
     }
 
     if (!ASC->HasMatchingGameplayTag(LMGameplayTags::State_Action_Recovery))

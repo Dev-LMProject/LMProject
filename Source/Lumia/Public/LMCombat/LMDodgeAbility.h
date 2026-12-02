@@ -25,8 +25,8 @@ public:
     // 이번 타격을 회피로 무효화할 수 있으면 true를 반환한다.
     bool TryAvoidDamage();
 
-    // 몽타주의 이동 가능 지점을 지난 회피를 방향 입력으로 끝낸다.
-    void FinishRecoveryOnMove();
+    // 이동 또는 회피 입력으로 마무리 구간을 끝냈으면 true를 반환한다.
+    bool FinishRecoveryOnInput();
 
     // 외부 취소가 접수되면 피해 보호부터 해제한다.
     virtual void CancelAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateCancelAbility) override;
@@ -66,9 +66,13 @@ private:
     UFUNCTION()
     void HandleMontageStarted(UAnimMontage* StartedMontage);
 
-    // 이번 재생에서 대시 이동이 끝났다는 알림을 받는다.
+    // 이번 회피의 마무리 구간을 열고 플레이어의 다음 회피 입력을 기다린다.
     UFUNCTION()
     void HandleDodgeNotify(FName NotifyName, const FBranchingPointNotifyPayload& Payload);
+
+    // 마무리 구간에서 회피키를 다시 누르면 같은 입력으로 다음 회피를 시작한다.
+    UFUNCTION()
+    void OnRecoveryDodgePressed(float TimeWaited);
 
     // 피해 판정을 닫고 구독했던 애니메이션 인스턴스에서 알림을 해제한다.
     void StopDodgeJudgment();
@@ -80,5 +84,5 @@ private:
     TWeakObjectPtr<UAnimInstance> DodgeAnim;
     TWeakObjectPtr<ALMPlayerController> DodgeSlowController;
     int32 DodgeMontageInstanceID = INDEX_NONE;
-    bool bCanFinishOnMove = false;
+    bool bCanFinishRecovery = false;
 };
