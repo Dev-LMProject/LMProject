@@ -99,9 +99,9 @@ public:
 	// 현재 교전 번호를 변경 없이 반환한다.
 	FORCEINLINE int64 GetCombatId() const { return CombatId; }
 
-	// 실제 공격 종료가 확인된 정확한 기록만 반납한다.
+	// 일치하는 공격권을 반납하며, 엘리트가 기본공격을 정상 완료하면 같은 자리를 갱신한다.
 	UFUNCTION(BlueprintCallable, Category = "LM|CombatQueue")
-	bool FinishAttackTurn(ALMFieldMonsterCharacter* Monster, int64 _CombatId, int64 AttackId, bool bRequeue = true);
+	bool FinishAttackTurn(ALMFieldMonsterCharacter* Monster, int64 _CombatId, int64 AttackId, bool bRequeue = true, bool bAttackCompleted = false);
 
 	// 중단 의도만 기록하며 실제 종료 전에는 정원을 비우지 않는다.
 	UFUNCTION(BlueprintCallable, Category = "LM|CombatQueue")

@@ -37,9 +37,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LM|UI")
 	void SetHealthVisible(bool _bShowHealth);
 
-	// 지정 엘리트에서만 플레이어의 일반 타격을 1 피해와 생존 하한으로 제한한다.
+	// 지정 엘리트의 피해 규칙과 기본공격 완료 후 공격권 유지를 설정한다.
 	UFUNCTION(BlueprintCallable, Category = "LM|SceneCombat")
 	void SetEliteFightRules(bool _bEliteFightRules);
+
+	// 자유 전투 중인 엘리트만 패링 경직과 그로기 밖에서 다음 공격권을 이어받는다.
+	bool CanKeepAttackTurn() const { return bEliteFightRules && !bSceneFight && !bIsHitReacting && !bIsGroggy; }
 
 	// 공통 기본공격은 몸체의 피해 설정을 사용하고 나머지 공격은 기존 DA 값을 유지한다.
 	virtual float GetAttackDamage(const ULMAttackData* AttackData) const override;
@@ -384,8 +387,8 @@ private:
 	FVector WaitArcOffset = FVector::ZeroVector;
 	float SavedWalkSpeed = 0.0f;
 
-	// 같은 실행의 실제 종료만 반영하고 해당 공격권을 한 번 반납한다.
-	void FinishAttack(TWeakObjectPtr<ALMCombatArea> _RunArea, int64 _RunCombatId, int64 _RunAttackId);
+	// 같은 실행의 종료만 반영하고 기본공격의 정상 완료 여부를 영역에 전달한다.
+	void FinishAttack(TWeakObjectPtr<ALMCombatArea> _RunArea, int64 _RunCombatId, int64 _RunAttackId, bool bAttackCompleted);
 
 	// 평타 섹션이 끝나기 직전에 다음 타를 이어갈 사거리를 확인한다.
 	UFUNCTION()
