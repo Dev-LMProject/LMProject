@@ -42,6 +42,7 @@
 #include "Engine/StreamableManager.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "LMCombat/LMCombatEffectData.h"
+#include "Sound/SoundAttenuation.h"
 #include "LMCoreSystem/LMPreloadGroup.h"
 #include "LMCombat/LMAttackData.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -329,6 +330,13 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check %s and its Combat bundle references."), *LoadedCombatEffectId.ToString());
 	if (CombatEffects && CombatEffects->ParrySound.IsValid())
 		UGameplayStatics::PrimeSound(CombatEffects->ParrySound.Get());
+	if (CombatEffects)
+	{
+		// 재생 시 동기 로드 없이 첫 오디오 청크까지 미리 요청한다.
+		for (USoundBase* ReadySound : {CombatEffects->SmallDeathSound.Get(), CombatEffects->MiddleDeathSound.Get()})
+			if (ReadySound)
+				UGameplayStatics::PrimeSound(ReadySound);
+	}
 	if (CombatEffects && ((!CombatEffects->SmallDeath.IsNull() && !CombatEffects->SmallDeath.IsValid()) || (!CombatEffects->MiddleDeath.IsNull() && !CombatEffects->MiddleDeath.IsValid())))
 		UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check death effects in the Combat bundle of %s."), *LoadedCombatEffectId.ToString());
 }
@@ -344,24 +352,37 @@ void ALMPlayerController::PlayDeathEffect(const FGameplayCueParameters& Paramete
 
 	// 로딩은 기존 Combat 번들에 맡겨 사망 순간 파일을 동기로 읽지 않는다.
 	UNiagaraSystem* DeathSystem = nullptr;
+	USoundBase* DeathSound = nullptr;
 	const ALMFieldMonsterCharacter* DeathSettings = DeadMonster->GetClass()->GetDefaultObject<ALMFieldMonsterCharacter>();
 	switch (DeathSettings->DeathEffect)
 	{
 	case ELMDeathEffect::Small:
 		DeathSystem = CombatEffects->SmallDeath.Get();
+		DeathSound = CombatEffects->SmallDeathSound.Get();
 		break;
 	case ELMDeathEffect::Middle:
 		DeathSystem = CombatEffects->MiddleDeath.Get();
+		DeathSound = CombatEffects->MiddleDeathSound.Get();
 		break;
 	default:
 		return;
 	}
 	const float EffectScale = Parameters.RawMagnitude;
+	// 이펙트 설정이 비어 있어도 사망음은 실제 사망 Cue에서 한 번 재생한다.
+	PlayMonsterSound(DeathSound, Parameters.Location, CombatEffects->MonsterDeathVolume);
 	if (!DeathSystem || !FMath::IsFinite(EffectScale) || EffectScale <= 0.0f || Parameters.Location.ContainsNaN())
 		return;
 
 	// 단발 시스템이 끝나면 Niagara 풀이 회수하며 기존 사망 모션·충돌에는 관여하지 않는다.
 	UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, DeathSystem, Parameters.Location, FRotator::ZeroRotator, FVector(EffectScale), true, true, ENCPoolMethod::AutoRelease, true);
+}
+
+// 거리 감쇠가 준비되지 않았을 때 월드 전체에 동일한 음량으로 울리는 일을 막는다.
+void ALMPlayerController::PlayMonsterSound(USoundBase* MonsterSound, const FVector& SoundLocation, float SoundVolume)
+{
+	if (!MonsterSound || !CombatEffects || !CombatEffects->MonsterSoundAttenuation.IsValid() || SoundLocation.ContainsNaN() || !FMath::IsFinite(SoundVolume) || SoundVolume <= 0.0f)
+		return;
+	UGameplayStatics::PlaySoundAtLocation(this, MonsterSound, SoundLocation, FRotator::ZeroRotator, FMath::Clamp(SoundVolume, 0.0f, 2.2f), 1.0f, 0.0f, CombatEffects->MonsterSoundAttenuation.Get());
 }
 
 // 실제 피해 접점에서 피격 효과를 표시하고 플레이어 적중의 일반·치명타 셰이크를 선택한다.

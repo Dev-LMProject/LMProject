@@ -8,6 +8,7 @@ class UNiagaraSystem;
 class UCameraShakeBase;
 class ULMAttackData;
 class USoundBase;
+class USoundAttenuation;
 
 // 같은 공용 DA에서 고를 사망 효과 종류이며 엘리트는 미들 설정을 상속한다.
 UENUM(BlueprintType)
@@ -43,6 +44,19 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death", meta = (AssetBundles = "Combat"))
 	TSoftObjectPtr<UNiagaraSystem> MiddleDeath;
+
+	// 사망·발걸음·공격음을 같은 Combat 번들에서 준비하며 엘리트는 미들 소리를 공유한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Monster Sounds|Death", meta = (AssetBundles = "Combat"))
+	TSoftObjectPtr<USoundBase> SmallDeathSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Monster Sounds|Death", meta = (AssetBundles = "Combat"))
+	TSoftObjectPtr<USoundBase> MiddleDeathSound;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Monster Sounds|Death", meta = (ClampMin = "0.0", ClampMax = "2.2"))
+	float MonsterDeathVolume = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Monster Sounds", meta = (AssetBundles = "Combat"))
+	TSoftObjectPtr<USoundAttenuation> MonsterSoundAttenuation;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
 	TSoftClassPtr<UCameraShakeBase> CriticalShake;
