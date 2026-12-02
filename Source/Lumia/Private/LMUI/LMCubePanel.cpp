@@ -98,9 +98,9 @@ FReply ULMCubePanel::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const F
     const FKey Pressed = InKeyEvent.GetKey();
 
     if (Pressed == EKeys::Up)
-        Puzzle->Turn(ELMCubeTurn::Forward);
-    else if (Pressed == EKeys::Down)
         Puzzle->Turn(ELMCubeTurn::Back);
+    else if (Pressed == EKeys::Down)
+        Puzzle->Turn(ELMCubeTurn::Forward);
     else if (Pressed == EKeys::Left)
         Puzzle->Turn(ELMCubeTurn::Left);
     else if (Pressed == EKeys::Right)
