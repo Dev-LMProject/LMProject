@@ -1,6 +1,8 @@
 #include "LMCombat/LMDodgeAbility.h"
 
+#include "AbilitySystemComponent.h"
 #include "Abilities/GameplayAbilityTypes.h"
+#include "Abilities/Tasks/AbilityTask_WaitInputPress.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
@@ -121,7 +123,7 @@ bool ULMDodgeAbility::TryAvoidDamage()
         if ((Section == LMDodge::Forward || Section == LMDodge::Back) && Instance->Montage->IsValidSectionName(SuccessSection))
         {
             // 일반 대시의 마무리와 판정 창이 겹쳐도 성공 시퀀스는 자기 마무리까지 재생한다.
-            bCanFinishOnMove = false;
+            bCanFinishRecovery = false;
             MontageJumpToSection(SuccessSection);
 
             // AI의 회피는 전역 시간을 바꾸지 않으며 성공 섹션으로 실제 전환한 실행만 요청한다.
@@ -135,25 +137,44 @@ bool ULMDodgeAbility::TryAvoidDamage()
     return true;
 }
 
-// 현재 몽타주 인스턴스의 마무리 알림만 이동 취소를 허용한다.
+// 현재 회피 몽타주의 마무리 알림부터 이동과 다음 회피를 허용한다.
 void ULMDodgeAbility::HandleDodgeNotify(FName NotifyName, const FBranchingPointNotifyPayload& Payload)
 {
-    if (NotifyName == LMDodge::Recovery && DodgeMontageInstanceID != INDEX_NONE && DodgeMontageInstanceID == Payload.MontageInstanceID && Payload.SequenceAsset == GetCurrentMontage())
+    if (NotifyName == LMDodge::Recovery && !bCanFinishRecovery && DodgeMontageInstanceID != INDEX_NONE && DodgeMontageInstanceID == Payload.MontageInstanceID && Payload.SequenceAsset == GetCurrentMontage())
     {
-        bCanFinishOnMove = true;
+        bCanFinishRecovery = true;
         StopDodgeSlow();
+
+        // 회피를 시작할 때부터 누르고 있던 키는 제외하고 새로 누른 입력만 받는다.
+        const FGameplayAbilityActorInfo* const DodgeActorInfo = GetCurrentActorInfo();
+        if (DodgeActorInfo && DodgeActorInfo->PlayerController.IsValid())
+        {
+            UAbilityTask_WaitInputPress* const WaitPress = UAbilityTask_WaitInputPress::WaitInputPress(this, false);
+            WaitPress->OnPress.AddDynamic(this, &ThisClass::OnRecoveryDodgePressed);
+            WaitPress->ReadyForActivation();
+        }
     }
 }
 
-// 포즈가 블렌드 아웃되는 동안에도 이번 입력으로 캐릭터를 움직일 수 있게 한다.
-void ULMDodgeAbility::FinishRecoveryOnMove()
+// 이전 회피를 끝낸 뒤 같은 핸들로 다음 회피의 활성화 조건을 다시 검사한다.
+void ULMDodgeAbility::OnRecoveryDodgePressed(float TimeWaited)
 {
-    if (!bCanFinishOnMove || !IsActive() || bIsAbilityEnding) return;
+    UAbilitySystemComponent* const DodgeASC = GetAbilitySystemComponentFromActorInfo();
+    const FGameplayAbilitySpecHandle DodgeHandle = GetCurrentAbilitySpecHandle();
+    if (DodgeASC && FinishRecoveryOnInput())
+        DodgeASC->TryActivateAbility(DodgeHandle);
+}
+
+// 이전 회피의 루트 모션을 끊어 이번 입력이 블렌드 아웃을 기다리지 않게 한다.
+bool ULMDodgeAbility::FinishRecoveryOnInput()
+{
+    if (!bCanFinishRecovery || !IsActive() || bIsAbilityEnding) return false;
     UAnimInstance* const Anim = DodgeAnim.Get();
     FAnimMontageInstance* const Instance = Anim ? Anim->GetMontageInstanceForID(DodgeMontageInstanceID) : nullptr;
     if (Instance && Instance->Montage == GetCurrentMontage())
         Instance->PushDisableRootMotion();
     AbortDodge();
+    return !IsActive();
 }
 
 // 자연 블렌드 아웃 도중에도 같은 그룹의 새 재생을 즉시 구별한다.
@@ -174,7 +195,7 @@ void ULMDodgeAbility::StopDodgeJudgment()
     // 같은 GA가 다시 사용될 때 이전 몽타주의 End를 받아들이지 않는다.
     DodgeState = ELMDodgeState::Stopped;
     DodgeMontageInstanceID = INDEX_NONE;
-    bCanFinishOnMove = false;
+    bCanFinishRecovery = false;
     if (UAnimInstance* const BoundDodgeAnim = DodgeAnim.Get())
     {
         BoundDodgeAnim->OnMontageStarted.RemoveDynamic(this, &ThisClass::HandleMontageStarted);
