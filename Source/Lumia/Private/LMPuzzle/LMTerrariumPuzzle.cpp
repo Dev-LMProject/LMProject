@@ -109,6 +109,9 @@ void ALMTerrariumPuzzle::PlayNextLight()
 void ALMTerrariumPuzzle::PressPlate(AActor* Plate)
 {
 	if (PlatePhase != EPlatePhase::Input || !PlateOrder.Contains(Plate)) return;
+	// 같은 판의 연속 입력은 건너뛰어 재접촉으로 순서가 초기화되지 않게 한다.
+	if (!PressedPlates.IsEmpty() && PressedPlates.Last() == Plate)
+		return;
 	PressedPlates.Add(Plate);
 	if (PressedPlates.Num() < PlateOrder.Num()) return;
 
