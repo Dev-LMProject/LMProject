@@ -96,6 +96,10 @@ void ALMTerrariumPuzzle::PlayNextLight()
 	const int32 PlateIndex = LightStep / 2;
 	const bool bOn = LightStep % 2 == 0;
 	SetPlateLight(PlateOrder[PlateIndex], bOn);
+	// 순서 시연은 점등 순간에만 실제 발판과 같은 소리를 낸다.
+	if (bOn && IsValid(PlateOrder[PlateIndex]))
+		if (USoundBase* ReadySound = PlateSound.Get())
+			UGameplayStatics::PlaySoundAtLocation(this, ReadySound, PlateOrder[PlateIndex]->GetActorLocation());
 	++LightStep;
 	if (LightStep == PlateOrder.Num() * 2)
 	{
