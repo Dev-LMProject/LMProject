@@ -71,6 +71,7 @@ ALMTerrariumStory::ALMTerrariumStory()
 	GuideVoice->bAllowSpatialization = false;
 	GuideVoice->bIsUISound = false;
 	GuideSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_TerrariumGuide.A_LM_TerrariumGuide")));
+
 }
 
 // 보존 중인 표본은 준비 위치에 두고 관측 계통만 정지시킨다.
@@ -164,6 +165,12 @@ void ALMTerrariumStory::StartReveal()
 		if (IsValid(Lamp)) Lamp->GetLightComponent()->SetVisibility(true);
 	if (Water->Sound) Water->FadeIn(1.4f);
 	ClearLine();
+	// 감압판 성공 때 한 번 시작하고 문장이 바뀌어도 같은 반복 재생을 유지한다.
+	if (IsValid(RevealReading) && !RevealReading->Lines.IsEmpty() && GuideSound.IsValid())
+	{
+		GuideVoice->SetSound(GuideSound.Get());
+		GuideVoice->FadeIn(0.05f);
+	}
 	GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, ShutterSeconds, false);
 }
 
@@ -178,7 +185,11 @@ void ALMTerrariumStory::AdvanceReading()
 		GetWorldTimerManager().SetTimer(ReadingTimer, this, &ThisClass::AdvanceReading, 1.7f, false);
 		return;
 	}
-	if (bRecovery || !IsValid(RevealReading) || RevealReading->Lines.IsEmpty()) return;
+	if (bRecovery || !IsValid(RevealReading) || RevealReading->Lines.IsEmpty())
+	{
+		GuideVoice->FadeOut(0.1f, 0.f);
+		return;
+	}
 	if (bShowingReading) ++ReadingIndex;
 	bShowingReading = false;
 	if (RevealReading->Lines.IsValidIndex(ReadingIndex))
@@ -190,6 +201,7 @@ void ALMTerrariumStory::AdvanceReading()
 		return;
 	}
 	bRecovery = true;
+	GuideVoice->FadeOut(0.1f, 0.f);
 	if (SampleStage == ESampleStage::Carried)
 		ShowLine(LOCTEXT("CultureGoal", "배양 전력이 복구되었습니다. 배양 장치에 DNA 샘플을 넣으세요. 보존 기록은 옆 모니터에서 다시 읽을 수 있습니다."), true);
 }
@@ -325,20 +337,13 @@ void ALMTerrariumStory::ShowLine(const FText& Message, bool bGoal)
 	}
 	Speech->SetColorAndOpacity(bGoal ? FLinearColor(.50f,.90f,1.f) : FLinearColor::White);
 	Speech->SetText(Message);
-	// 감압판 정답 후 흰색 해설에만 미리 읽어 둔 전자음을 붙인다.
-	if (!bGoal && bShowingReading && GuideSound.IsValid())
-	{
-		GuideVoice->SetSound(GuideSound.Get());
-		GuideVoice->Play();
-	}
 	GetWorldTimerManager().SetTimer(SpeechTimer, this, &ThisClass::ClearLine, CaptionSeconds, false);
 }
 
-// 자막 종료와 교체가 같은 경로로 소리까지 정리하게 한다.
+// 문구만 지워 가이드 반복음이 자막마다 다시 시작되지 않게 한다.
 void ALMTerrariumStory::ClearLine()
 {
 	GetWorldTimerManager().ClearTimer(SpeechTimer);
-	GuideVoice->Stop();
 	if (Speech.IsValid()) Speech->SetText(FText());
 }
 
@@ -352,6 +357,7 @@ void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			Reader->OnLoreOpened.RemoveAll(this);
 	}
 	ClearLine();
+	GuideVoice->Stop();
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (Captions.IsValid())
 		if (UGameViewportClient* View = GetWorld()->GetGameViewport())

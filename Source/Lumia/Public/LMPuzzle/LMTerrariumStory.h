@@ -55,7 +55,7 @@ private:
 	void SetArchivePage(int32 Page) const;
 	// 한 번에 한 문장만 표시하고 플레이어 행동이 끝나면 공개 해설을 이어 간다.
 	void ShowLine(const FText& Message, bool bGoal = false);
-	// 문구와 전자음을 함께 끝내어 안내가 바뀌어도 소리가 남지 않게 한다.
+	// 문구만 지워 문장 전환이 전체 안내의 반복음을 끊지 않게 한다.
 	void ClearLine();
 	// 배양 진행도를 챔버 머티리얼과 표시기에 함께 반영한다.
 	void UpdateCulture();
