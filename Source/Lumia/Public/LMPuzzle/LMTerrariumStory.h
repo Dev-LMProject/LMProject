@@ -69,6 +69,10 @@ private:
 	TObjectPtr<UAudioComponent> GuideVoice;
 	UPROPERTY(EditAnywhere, Category="Presentation")
 	TSoftObjectPtr<USoundBase> GuideSound;
+	UPROPERTY(VisibleAnywhere, Category="Presentation")
+	TObjectPtr<UAudioComponent> CultureAudio;
+	UPROPERTY(EditAnywhere, Category="Presentation")
+	TSoftObjectPtr<USoundBase> CultureSound;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")
 	TObjectPtr<AActor> Capsule;
 	UPROPERTY(EditInstanceOnly, Category="Presentation")

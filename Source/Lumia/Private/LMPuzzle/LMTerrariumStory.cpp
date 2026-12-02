@@ -71,7 +71,15 @@ ALMTerrariumStory::ALMTerrariumStory()
 	GuideVoice->bAllowSpatialization = false;
 	GuideVoice->bIsUISound = false;
 	GuideSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMUI/A_LM_TerrariumGuide.A_LM_TerrariumGuide")));
-
+	// 배양음은 기존 설비와 같은 거리 감쇠를 사용하고 캡슐 투입 때만 켠다.
+	CultureAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("CultureAudio"));
+	CultureAudio->SetupAttachment(Entrance);
+	CultureAudio->bAutoActivate = false;
+	CultureAudio->bIsUISound = false;
+	CultureAudio->bOverrideAttenuation = true;
+	CultureAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(300.f, 0.f, 0.f);
+	CultureAudio->AttenuationOverrides.FalloffDistance = 1750.f;
+	CultureSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Sounds/LMEnvironment/A_LM_CultureFill.A_LM_CultureFill")));
 }
 
 // 보존 중인 표본은 준비 위치에 두고 관측 계통만 정지시킨다.
@@ -262,6 +270,13 @@ ELMInteractionRequestHandling ALMTerrariumStory::RequestArchiveAccess(AActor* De
             SampleStage = ESampleStage::Culturing;
             CultureProgress = 0.f;
             ShowCapsule(CultureSample, true);
+            // 실제 투입이 승인된 순간에만 미리 준비된 배양음을 재생한다.
+            if (USoundBase* ReadySound = CultureSound.Get())
+            {
+                CultureAudio->SetWorldLocation(CultureSample->GetActorLocation());
+                CultureAudio->SetSound(ReadySound);
+                CultureAudio->FadeIn(0.05f);
+            }
             UpdateCulture();
             SetActorTickEnabled(true);
             ShowLine(LOCTEXT("CultureStarted", "DNA 샘플 투입 완료. 보존된 유전 정보를 바탕으로 유기체 배양을 시작합니다."), true);
@@ -286,6 +301,7 @@ void ALMTerrariumStory::Tick(float DeltaSeconds)
     {
         SetActorTickEnabled(false);
         SampleStage = ESampleStage::Carried;
+        CultureAudio->FadeOut(0.1f, 0.f);
         return;
     }
     CultureProgress = FMath::Clamp(CultureProgress + DeltaSeconds / FMath::Max(0.1f, CultureSeconds), 0.f, 1.f);
@@ -293,6 +309,8 @@ void ALMTerrariumStory::Tick(float DeltaSeconds)
     {
         SetActorTickEnabled(false);
         SampleStage = ESampleStage::Stable;
+        // 음원 길이가 아니라 실제 100% 완료 판정에 맞춰 배양음을 끝낸다.
+        CultureAudio->FadeOut(0.1f, 0.f);
         ShowLine(LOCTEXT("CultureStable", "배양 안정. 유기체 복원의 가능성을 확인했습니다. E로 복원 기록을 확보하세요."), true);
     }
     UpdateCulture();
@@ -358,6 +376,7 @@ void ALMTerrariumStory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	ClearLine();
 	GuideVoice->Stop();
+	CultureAudio->Stop();
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (Captions.IsValid())
 		if (UGameViewportClient* View = GetWorld()->GetGameViewport())
