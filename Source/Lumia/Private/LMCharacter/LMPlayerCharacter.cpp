@@ -1424,6 +1424,8 @@ bool ALMPlayerCharacter::WatchAwakening(ALMFieldMonsterCharacter* _AwakeningMob)
     if (bWatchingAwakening) return AwakeningMob.Get() == _AwakeningMob;
 
     AwakeningMob = _AwakeningMob;
+    AwakeningHitCount = 0;
+    AwakeningParryCount = 0;
     bWatchingAwakening = true;
     return true;
 }
@@ -1434,10 +1436,44 @@ void ALMPlayerCharacter::StopAwakeningWatch()
     bWatchingAwakening = false;
     bAwakeningStarted = false;
     bAwakeningPending = false;
+    AwakeningHitCount = 0;
+    AwakeningParryCount = 0;
     AwakeningMob.Reset();
     if (UWorld* PlayerWorld = GetWorld())
         PlayerWorld->GetTimerManager().ClearTimer(AwakeningTimer);
     AwakeningTimer.Invalidate();
+}
+
+// 공격 입력이나 다른 적의 피해가 아니라 현재 전투의 지정 엘리트 적중만 누적한다.
+void ALMPlayerCharacter::RecordAwakeningHit(ALMBaseCharacter* Enemy)
+{
+    if (!bWatchingAwakening || !IsValid(Enemy) || AwakeningMob.Get() != Enemy || !IsAliveForCombat() || !Enemy->IsAliveForCombat())
+        return;
+    if (++AwakeningHitCount < 4) return;
+
+    // 적의 피해 처리 도중에도 플레이어 보호는 즉시 켜고 BP 실행은 다음 틱으로 미룬다.
+    StartAwakening();
+    FinishCombatDamage();
+}
+
+// 패링 성공 수신 시점에 세므로 피격 애니메이션 유무와 관계없이 두 번을 인정한다.
+void ALMPlayerCharacter::RecordAwakeningParry(ALMBaseCharacter* Enemy)
+{
+    if (!bWatchingAwakening || !IsValid(Enemy) || AwakeningMob.Get() != Enemy || !IsAliveForCombat() || !Enemy->IsAliveForCombat())
+        return;
+    if (++AwakeningParryCount < 2) return;
+
+    StartAwakening();
+    FinishCombatDamage();
+}
+
+// 같은 프레임에 여러 조건이 충족되어도 하나의 각성만 예약한다.
+void ALMPlayerCharacter::StartAwakening()
+{
+    if (!bWatchingAwakening) return;
+    bWatchingAwakening = false;
+    bAwakeningStarted = true;
+    bAwakeningPending = true;
 }
 
 // 지정 타격의 예상 HP를 먼저 판정해 사망 알림보다 앞서 보호를 확정한다.
@@ -1458,9 +1494,7 @@ float ALMPlayerCharacter::ChangeIncomingDamage(const FGameplayEffectSpec& Damage
     if (DamageSpec.GetContext().GetEffectCauser() != WatchedMob || OldHealth <= 0.0f || ExpectedHealth >= OldHealth || static_cast<int64>(ExpectedHealth) * 100 > static_cast<int64>(MaximumHealth) * 30)
         return RequestedDamage;
 
-    bWatchingAwakening = false;
-    bAwakeningStarted = true;
-    bAwakeningPending = true;
+    StartAwakening();
     // 이미 1 미만인 체력을 회복시키지 않으면서 이번 치명 타격을 막는다.
     const float SavedHealth = FMath::Max(ExpectedHealth, FMath::Min(OldHealth, 1.0f));
     return OldHealth - SavedHealth;

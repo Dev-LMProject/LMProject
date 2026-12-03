@@ -229,11 +229,13 @@ void ULMCombatAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCa
 	if (bAllowCritical)
 		SourceStats->UpdateCriticalCount(Result.bCritical);
 	SetHealth(NewHealth);
-	// 방어와 피해 보정을 모두 통과해 감소한 HP만 시길룸의 적중으로 확정한다.
+	// 방어와 피해 보정을 통과한 실제 타격만 캐릭터별 전투 진행에 전달한다.
 	if (bChargeHit)
 	{
 		if (ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(SourceBody))
 			Boss->RecordDamageDealt(DamageReceiver);
+		if (ALMPlayerCharacter* HitPlayer = Cast<ALMPlayerCharacter>(SourceBody))
+			HitPlayer->RecordAwakeningHit(DamageReceiver);
 	}
 
 	// 장갑 피해 1도 해금 뒤에는 충전한다. 치명타 참여 여부로 보상을 제한하지 않는다.

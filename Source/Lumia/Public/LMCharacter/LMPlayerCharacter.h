@@ -69,6 +69,12 @@ public:
     UFUNCTION(BlueprintCallable, Category = "LM|Awakening")
     void StopAwakeningWatch();
 
+    // 실제 피해가 확정된 공격 중 지정 엘리트에 대한 유효타만 센다.
+    void RecordAwakeningHit(ALMBaseCharacter* Enemy);
+
+    // 지정 엘리트의 공격을 실제로 패링한 결과만 센다.
+    void RecordAwakeningParry(ALMBaseCharacter* Enemy);
+
     // HP가 확정된 다음 틱에 구역 BP가 연출을 시작하도록 알린다.
     UPROPERTY(BlueprintAssignable, Category = "LM|Awakening")
     FLMOnAwakeningStarted OnAwakeningStarted;
@@ -290,8 +296,13 @@ private:
     // 유효한 감지 소유자가 남아 있을 때 예약된 각성 알림을 한 번 전달한다.
     void SendAwakeningStarted();
 
+    // 세 시작 조건이 같은 보호·예약 상태를 한 번만 확정하도록 모은다.
+    void StartAwakening();
+
     TWeakObjectPtr<ALMFieldMonsterCharacter> AwakeningMob;
     FTimerHandle AwakeningTimer;
+    int32 AwakeningHitCount = 0;
+    int32 AwakeningParryCount = 0;
     bool bWatchingAwakening = false;
     bool bAwakeningStarted = false;
     bool bAwakeningPending = false;
