@@ -36,6 +36,8 @@ void ALMBossMonsterCharacter::BeginPhaseBreak()
 	if (!bCombatReady || bInPhaseBreak || bInPhaseTwo || !EncounterPlayer.IsValid()) return;
 	// 종료 알림으로 다른 태스크가 즉시 진입해도 1페이즈 공격을 다시 열지 않는다.
 	bInPhaseBreak = true;
+	const UMovieScene* Scene = PhaseSequence ? PhaseSequence->GetMovieScene() : nullptr;
+	bNeedsBladeClash = Scene && Scene->FindMarkedFrameByLabel(BladeClashMarker) != INDEX_NONE;
 	ClearParryRhythm();
 	EndParryGroggy();
 	if (AAIController* BossController = Cast<AAIController>(GetController()))
@@ -64,7 +66,6 @@ void ALMBossMonsterCharacter::BeginPhaseBreak()
 		Player->CancelMoveInput();
 		Player->CancelPendingJump();
 		Player->GetCharacterMovement()->StopMovementImmediately();
-		PhaseQTE = InputController->GetQTEComponent();
 	}
 	// 패링 QTE의 위젯 또는 카메라 콜백 안에서 체력이 소진돼도 정리가 끝난 다음 장면을 시작한다.
 	PhaseSequenceStartTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartPhaseSequence);
@@ -77,9 +78,10 @@ void ALMBossMonsterCharacter::StartPhaseSequence()
 	ALMPlayerCharacter* Player = EncounterPlayer.Get();
 	ALMPlayerController* InputController = IsValid(Player) ? Cast<ALMPlayerController>(Player->GetController()) : nullptr;
 	ALMPlayerCameraManager* Camera = IsValid(InputController) ? Cast<ALMPlayerCameraManager>(InputController->PlayerCameraManager) : nullptr;
+	PhaseQTE = IsValid(InputController) ? InputController->GetQTEComponent() : nullptr;
 	if (!PhaseSequence || !IsValid(Camera) || Camera->IsSequenceCameraActive() || !InputController->CanStartQTE() || !PhaseQTE.IsValid() || PhaseQTE->HasActiveQTE())
 	{
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 		return;
 	}
 
@@ -102,7 +104,7 @@ void ALMBossMonsterCharacter::StartPhaseSequence()
 		Bindings.Add(PlayerRole, Player);
 	if (!Camera->PlayBoundSequence(PhaseSequence, Bindings))
 	{
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 		return;
 	}
 
@@ -110,7 +112,7 @@ void ALMBossMonsterCharacter::StartPhaseSequence()
 	ULevelSequencePlayer* StartedPlayer = IsValid(Camera) ? Camera->GetActiveSequencePlayer() : nullptr;
 	if (!IsValid(StartedPlayer) || StartedPlayer->GetSequence() != PhaseSequence)
 	{
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 		return;
 	}
 	if (!bInPhaseBreak)
@@ -171,7 +173,12 @@ void ALMBossMonsterCharacter::ContinuePhaseSequence()
 		const FLMBossPhaseInputResult& Input = PhaseInputs[ResolvedPhaseInputs];
 		FLMQTEConfig Prompt;
 		if (Input.GateName == BladeClashGate)
+		{
+			// 이전 BP에 저장된 5초 설정도 검 대치에서는 마감 시간으로 사용하지 않는다.
+			bNeedsBladeClash = true;
 			Prompt = BladeClashQTE;
+			Prompt.TimeLimit = 0.0f;
+		}
 		else
 		{
 			Prompt.InteractionTag = LMGameplayTags::QTE_Interaction_Press;
@@ -185,7 +192,7 @@ void ALMBossMonsterCharacter::ContinuePhaseSequence()
 		ULMQTEComponent* QTE = PhaseQTE.Get();
 		int32 NewRequestId = INDEX_NONE;
 		if (!IsValid(QTE) || !QTE->StartQTE(this, Prompt, NewRequestId))
-			EnterPhaseTwo();
+			TryEnterPhaseTwo();
 		else if (bInPhaseBreak)
 			PhaseRequestId = NewRequestId;
 		else if (IsValid(QTE))
@@ -194,11 +201,11 @@ void ALMBossMonsterCharacter::ContinuePhaseSequence()
 	}
 
 	if (bPhaseSequenceFinished)
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 	else if (PhaseSequencePlayer.IsValid() && PhaseCamera.IsValid() && PhaseCamera->GetActiveSequencePlayer() == PhaseSequencePlayer.Get())
 		PhaseSequencePlayer->Play();
 	else
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 }
 
 // 현재 키의 결과를 연출에 한 번 알린 뒤 다음 입력 또는 시퀀스로 복귀한다.
@@ -206,12 +213,14 @@ void ALMBossMonsterCharacter::HandlePhasePrompt(int32 RequestId, ELMQTEResult Re
 {
 	if (!bInPhaseBreak || RequestId == INDEX_NONE || RequestId != PhaseRequestId) return;
 	PhaseRequestId = INDEX_NONE;
-	if (Result == ELMQTEResult::Cancelled)
+	FLMBossPhaseInputResult& Input = PhaseInputs[ResolvedPhaseInputs];
+	if (Result == ELMQTEResult::Cancelled || (Input.GateName == BladeClashGate && Result != ELMQTEResult::Success))
 	{
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 		return;
 	}
-	FLMBossPhaseInputResult& Input = PhaseInputs[ResolvedPhaseInputs];
+	if (Input.GateName == BladeClashGate)
+		bNeedsBladeClash = false;
 	Input.Result = Result;
 	++ResolvedPhaseInputs;
 	OnPhaseInputResolved(Input.GateName, Result);
@@ -230,7 +239,7 @@ void ALMBossMonsterCharacter::HandlePhaseSequenceEnded(ULevelSequence* Sequence,
 	if (!bInPhaseBreak || Sequence != PhaseSequence || bPhaseSequenceFinished) return;
 	if (!bFinished)
 	{
-		EnterPhaseTwo();
+		TryEnterPhaseTwo();
 		return;
 	}
 	bPhaseSequenceFinished = true;
@@ -271,10 +280,28 @@ void ALMBossMonsterCharacter::ClearPhasePrompt()
 		PlayerSystem->RemoveLooseGameplayTag(LMGameplayTags::State_Input_Blocked);
 }
 
-// 전환 연출이 끝나면 보스의 체력과 이동을 복구하고 전투 AI를 재개한다.
-void ALMBossMonsterCharacter::EnterPhaseTwo()
+// 검 대치가 취소되면 같은 지점에서 다시 입력을 받고 성공한 연출만 2페이즈로 넘긴다.
+void ALMBossMonsterCharacter::TryEnterPhaseTwo()
 {
 	if (!bInPhaseBreak) return;
+	if (bNeedsBladeClash)
+	{
+		UWorld* World = GetWorld();
+		if (!World || World->bIsTearingDown || IsActorBeingDestroyed()) return;
+		if (!bCombatReady || !EncounterPlayer.IsValid() || !EncounterPlayer->IsAliveForCombat())
+		{
+			ClearPhasePrompt();
+			return;
+		}
+
+		// 카메라가 마커에 있으면 입력 창만 복구하고, 재생기 자체를 잃었을 때만 장면을 다시 연다.
+		const bool bAtGate = !bPhaseSequenceFinished && PhaseInputs.IsValidIndex(ResolvedPhaseInputs) && PhaseSequencePlayer.IsValid() && PhaseCamera.IsValid() && PhaseCamera->GetActiveSequencePlayer() == PhaseSequencePlayer.Get();
+		if (!bAtGate)
+			ClearPhasePrompt();
+		if (bInPhaseBreak)
+			GetWorldTimerManager().SetTimer(PhaseSequenceStartTimer, this, bAtGate ? &ThisClass::ContinuePhaseSequence : &ThisClass::StartPhaseSequence, 0.25f, false);
+		return;
+	}
 	bInPhaseBreak = false;
 	// 카메라 종료·입력 잠금 해제 콜백에서도 첫 체력 전환을 다시 시작할 수 없게 한다.
 	bInPhaseTwo = true;

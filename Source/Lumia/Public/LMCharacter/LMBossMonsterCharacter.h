@@ -326,7 +326,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase", meta = (ClampMin = "0.01", Units = "s"))
 	float PhaseInputSeconds = 1.2f;
 
-	// 검이 맞닿은 시퀀서 마커에서 여는 연타 창의 게이지와 제한 시간이다.
+	// 검 대치 마커에서 성공할 때까지 열어 두는 연타 창의 키와 게이지 설정이다.
 	UPROPERTY(EditDefaultsOnly, Category = "LM|Boss|Phase")
 	FLMQTEConfig BladeClashQTE;
 
@@ -341,6 +341,7 @@ private:
 	UPROPERTY(Transient)
 	TArray<FLMBossPhaseInputResult> PhaseInputs;
 	int32 ResolvedPhaseInputs = 0;
+	bool bNeedsBladeClash = false;
 	bool bPhaseSequenceFinished = false;
 	FTimerHandle PhaseSequenceStartTimer;
 
@@ -368,6 +369,6 @@ private:
 	// 보스가 구독한 완료 알림과 보스 자신의 입력 요청만 정리한다.
 	void ClearPhasePrompt();
 
-	// 전환 연출을 정리하고 보스 체력을 복구한 뒤 전투 AI를 재개한다.
-	void EnterPhaseTwo();
+	// 필수 연타를 아직 성공하지 못했으면 다시 기다리고 완료했으면 체력과 전투 AI를 복구한다.
+	void TryEnterPhaseTwo();
 };

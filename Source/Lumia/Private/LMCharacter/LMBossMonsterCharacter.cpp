@@ -57,7 +57,7 @@ ALMBossMonsterCharacter::ALMBossMonsterCharacter()
 	BladeClashQTE.MashKey = EKeys::SpaceBar;
 	BladeClashQTE.MashGainPerPress = 0.125f;
 	BladeClashQTE.MashDecayPerSecond = 0.08f;
-	BladeClashQTE.TimeLimit = 5.0f;
+	BladeClashQTE.TimeLimit = 0.0f;
 	BladeClashQTE.WidgetClass = MashWidget.Class;
 	static ConstructorHelpers::FClassFinder<ULMRuntimeRhythmWidget> RhythmWidget(TEXT("/Game/UI/LMQTE/WBP_LM_QTERhythm"));
 	ParryRhythmWidget = RhythmWidget.Class;
