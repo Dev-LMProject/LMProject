@@ -51,7 +51,8 @@ struct LUMIA_API FLMQTEConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE", meta = (Categories = "LM.InputTag"))
     FGameplayTag InputTag;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE", meta = (ClampMin = "0.01", Units = "s"))
+    // 연타에서 0초는 게이지가 찰 때까지 시간 제한 없이 기다린다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE", meta = (ClampMin = "0", Units = "s"))
     float TimeLimit = 5.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LM|QTE", meta = (ClampMin = "1"))

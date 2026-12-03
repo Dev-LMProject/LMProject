@@ -79,7 +79,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "LM|QTE")
     void CancelQTE(int32 RequestId);
 
-    // 포커스 상실이나 게임 일시정지에 입력 상태와 현재 요청을 정리한다.
+    // 포커스 상실이나 일시정지 때 눌림 상태를 비우고 필수 연타만 계속 기다린다.
     void ResetInputState();
 
     // UI가 판정과 같은 실제 경과시간의 남은 비율을 조회한다.
@@ -131,7 +131,7 @@ private:
     // UI 준비가 끝나면 입력을 열고, 시퀀스가 없는 요청은 이 순간부터 시간을 잰다.
     void BeginInput();
 
-    // 외부 중단이나 시간 만료가 발생했으면 결과를 확정하고 true를 반환한다.
+    // 일시 중단·취소·시간 만료로 현재 입력을 처리할 수 없으면 true를 반환한다.
     bool CheckRequest();
 
     // 마지막 누름 이후 경과시간을 반영한 연타 누름 수를 돌려준다. 부분 감소도 보존한다.
