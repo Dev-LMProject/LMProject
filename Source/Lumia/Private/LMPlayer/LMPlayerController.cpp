@@ -11,6 +11,7 @@
 #include "InputMappingContext.h"
 #include "InputCoreTypes.h"
 #include "LMCamera/LMPlayerCameraManager.h"
+#include "LMCamera/LMScreenEffectCameraModifier.h"
 #include "LMCamera/LMTargetQueryLibrary.h"
 #include "LMComponent/LMHackingComponent.h"
 #include "LMComponent/LMInteractionComponent.h"
@@ -332,6 +333,10 @@ void ALMPlayerController::FinishLoadingCombatEffects()
 		UGameplayStatics::PrimeSound(CombatEffects->ParrySound.Get());
 	if (CombatEffects)
 	{
+		// 비동기로 준비한 클래스와 머테리얼을 사용하고 첫 피격 전에 카메라 인스턴스도 재사용할 수 있게 둔다.
+		if (!CombatEffects->PlayerHitScreen.IsNull() && !CombatEffects->PlayerHitScreen.IsValid())
+			UE_LOG(LogTemp, Warning, TEXT("[LMCombatEffects] Check PlayerHitScreen in the Combat bundle of %s."), *LoadedCombatEffectId.ToString());
+		ULMScreenEffectCameraModifier::GetScreenEffect(PlayerCameraManager, CombatEffects->PlayerHitScreen.Get());
 		// 재생 시 동기 로드 없이 첫 오디오 청크까지 미리 요청한다.
 		for (USoundBase* ReadySound : {CombatEffects->SmallDeathSound.Get(), CombatEffects->MiddleDeathSound.Get(), CombatEffects->SmallStepA.Get(), CombatEffects->SmallStepB.Get(), CombatEffects->MiddleStep.Get()})
 			if (ReadySound)
@@ -418,6 +423,10 @@ void ALMPlayerController::PlayHitEffect(const FLMDamageResult& Result)
 	ALMPlayerCameraManager* ViewManager = Cast<ALMPlayerCameraManager>(PlayerCameraManager);
 	if (IsPaused() || bCinematicMode || (ViewManager && ViewManager->IsSequenceCameraActive()) || QTEComponent->HasActiveQTE())
 		return;
+	// 확정 피해를 받은 대상이 현재 플레이어일 때만 재생하며 회복·회피·패링에는 반응하지 않는다.
+	if (CombatEffects && IsValid(GetPawn()) && Result.Target.Get() == GetPawn())
+		if (ULMScreenEffectCameraModifier* HitScreen = ULMScreenEffectCameraModifier::GetScreenEffect(PlayerCameraManager, CombatEffects->PlayerHitScreen.Get()))
+			HitScreen->PlayEffect(CombatEffects->PlayerHitStrength, CombatEffects->PlayerHitSeconds, GetPawn());
 	const ALMBossMonsterCharacter* HitBoss = Cast<ALMBossMonsterCharacter>(Result.Target.Get());
 	if (HitBoss && !Result.HitLocation.ContainsNaN())
 	{

@@ -25,7 +25,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LM|PostProcess", meta = (DefaultToSelf = "Source", AdvancedDisplay = "Source"))
 	void SetEffectStrength(float Strength, UObject* Source = nullptr);
 
-	// 지정한 강도에서 시작해 실제 시간 기준 초 동안 0으로 줄인다. 같은 출처의 재호출은 다시 시작한다.
+	// 선택한 등장 시간 뒤 실제 시간 기준 초 동안 0으로 줄인다. 재호출은 현재 강도에서 이어진다.
 	UFUNCTION(BlueprintCallable, Category = "LM|PostProcess", meta = (DefaultToSelf = "Source", AdvancedDisplay = "Source"))
 	void PlayEffect(float Strength = 1.0f, float Seconds = 0.3f, UObject* Source = nullptr);
 
@@ -38,6 +38,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|PostProcess")
 	FPostProcessSettings EffectSettings;
 
+	// 0이면 기존 즉시 재생을 유지한다. 시간제 효과에만 부드러운 등장과 퇴장을 적용한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|PostProcess", meta = (ClampMin = "0.0", ClampMax = "1.0", Units = "s"))
+	float FadeInSeconds = 0.0f;
+
 	// 살아 있는 요청 중 가장 강한 값을 이 효과의 후처리 설정에 적용한다.
 	virtual void ModifyPostProcess(float DeltaTime, float& PostProcessBlendWeight, FPostProcessSettings& PostProcessSettings) override;
 
@@ -46,6 +50,8 @@ private:
 	{
 		float Strength;
 		float FadeSeconds;
+		float RiseSeconds;
+		float StartStrength;
 		double EndTime;
 	};
 

@@ -5,12 +5,30 @@
 
 namespace
 {
-	// 유지 요청은 강도를 보존하고, 시간제 요청은 남은 시간 비율에 따라 줄인다.
-	constexpr float GetScreenEffectWeight(float Strength, float FadeSeconds, double SecondsLeft)
+	// 등장 시간을 선택한 효과만 현재 강도에서 부드럽게 올라갔다가 사라진다.
+	constexpr float GetScreenEffectWeight(float Strength, float FadeSeconds, double SecondsLeft, float RiseSeconds = 0.0f, float StartStrength = 0.0f)
 	{
-		const double Alpha = FadeSeconds > 0.0f ? FMath::Clamp(SecondsLeft / FadeSeconds, 0.0, 1.0) : 1.0;
-		return Strength * static_cast<float>(Alpha);
+		if (FadeSeconds <= 0.0f) return Strength;
+		if (RiseSeconds > 0.0f && SecondsLeft > FadeSeconds)
+		{
+			const float RiseAlpha = static_cast<float>(FMath::Clamp(1.0 - (SecondsLeft - FadeSeconds) / RiseSeconds, 0.0, 1.0));
+			return StartStrength + (Strength - StartStrength) * RiseAlpha * RiseAlpha * (3.0f - 2.0f * RiseAlpha);
+		}
+		const float FallAlpha = static_cast<float>(FMath::Clamp(SecondsLeft / FadeSeconds, 0.0, 1.0));
+		return Strength * (RiseSeconds > 0.0f ? FallAlpha * FallAlpha * (3.0f - 2.0f * FallAlpha) : FallAlpha);
 	}
+
+	// 기존 즉시 재생·유지와 새 등장·재피격의 강도 연결을 함께 보호한다.
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.0) == 1.0f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 0.5) == 0.5f);
+	static_assert(GetScreenEffectWeight(0.5f, 0.0f, -10.0) == 0.5f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.5, 0.5f) == 0.0f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.25, 0.5f) == 0.5f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.0, 0.5f) == 1.0f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 0.5, 0.5f) == 0.5f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, -0.1, 0.5f) == 0.0f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.5, 0.5f, 0.25f) == 0.25f);
+	static_assert(GetScreenEffectWeight(1.0f, 1.0f, 1.25, 0.5f, 0.25f) == 0.625f);
 }
 
 // 요청이 들어오기 전에는 카메라의 후처리 순회에서 건너뛴다.
@@ -63,8 +81,15 @@ void ULMScreenEffectCameraModifier::SetRequest(UObject* Source, float Strength, 
 		return;
 	}
 
-	const double EndTime = FadeSeconds > 0.0f ? FPlatformTime::Seconds() + FadeSeconds : 0.0;
-	Requests.Add(RequestSource, FLMScreenEffectRequest{FMath::Min(Strength, 1.0f), FadeSeconds, EndTime});
+	const double Now = FPlatformTime::Seconds();
+	const float RiseSeconds = FadeSeconds > 0.0f && FMath::IsFinite(FadeInSeconds) ? FMath::Clamp(FadeInSeconds, 0.0f, 1.0f) : 0.0f;
+	float StartStrength = 0.0f;
+	// 연속 피격도 0부터 다시 시작하지 않아 화면이 순간적으로 깜빡이지 않는다.
+	if (RiseSeconds > 0.0f)
+		if (const FLMScreenEffectRequest* PreviousRequest = Requests.Find(RequestSource))
+			StartStrength = GetScreenEffectWeight(PreviousRequest->Strength, PreviousRequest->FadeSeconds, PreviousRequest->EndTime - Now, PreviousRequest->RiseSeconds, PreviousRequest->StartStrength);
+	const double EndTime = FadeSeconds > 0.0f ? Now + FadeSeconds + RiseSeconds : 0.0;
+	Requests.Add(RequestSource, FLMScreenEffectRequest{FMath::Min(Strength, 1.0f), FadeSeconds, RiseSeconds, StartStrength, EndTime});
 	EnableModifier();
 }
 
@@ -84,17 +109,18 @@ void ULMScreenEffectCameraModifier::ModifyPostProcess(float DeltaTime, float& Po
 	for (auto RequestIt = Requests.CreateIterator(); RequestIt; ++RequestIt)
 	{
 		const FLMScreenEffectRequest& Request = RequestIt.Value();
-		const float Weight = GetScreenEffectWeight(Request.Strength, Request.FadeSeconds, Request.EndTime - Now);
-		if (!RequestIt.Key().IsValid() || Weight <= 0.0f)
+		// 등장 첫 프레임의 강도 0은 만료가 아니므로 시간과 출처로 수명을 판단한다.
+		if (!RequestIt.Key().IsValid() || (Request.FadeSeconds > 0.0f && Request.EndTime <= Now))
 		{
 			RequestIt.RemoveCurrent();
 			continue;
 		}
+		const float Weight = GetScreenEffectWeight(Request.Strength, Request.FadeSeconds, Request.EndTime - Now, Request.RiseSeconds, Request.StartStrength);
 		EffectWeight = FMath::Max(EffectWeight, Weight);
 	}
 
 	if (EffectWeight > 0.0f)
 		CameraOwner->AddCachedPPBlend(EffectSettings, EffectWeight, VTBlendOrder_Override);
-	else
+	else if (Requests.IsEmpty())
 		DisableModifier(true);
 }

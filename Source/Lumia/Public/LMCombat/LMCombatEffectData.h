@@ -9,6 +9,7 @@ class UCameraShakeBase;
 class ULMAttackData;
 class USoundBase;
 class USoundAttenuation;
+class ULMScreenEffectCameraModifier;
 
 // 같은 공용 DA에서 고를 사망 효과 종류이며 엘리트는 미들 설정을 상속한다.
 UENUM(BlueprintType)
@@ -37,6 +38,16 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Effects", meta = (AssetBundles = "Combat"))
 	TSoftObjectPtr<UNiagaraSystem> CriticalHit;
+
+	// 플레이어가 실제 피해를 입었을 때 쓸 화면 효과를 Combat 번들과 함께 준비한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Player Hit", meta = (AssetBundles = "Combat"))
+	TSoftClassPtr<ULMScreenEffectCameraModifier> PlayerHitScreen;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Player Hit", meta = (ClampMin = "0.0", ClampMax = "1.0", ToolTip = "플레이어 피격 시 붉은 화면 테두리의 최대 강도. 0이면 재생하지 않습니다."))
+	float PlayerHitStrength = 0.55f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Player Hit", meta = (ClampMin = "0.0", ClampMax = "2.0", Units = "s", ToolTip = "등장 시간이 끝난 뒤 테두리가 사라지는 시간입니다."))
+	float PlayerHitSeconds = 0.45f;
 
 	// 소프트 참조로 유지해 현재 Combat 번들과 향후 구간 프리로드가 같은 효과를 준비한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Death", meta = (AssetBundles = "Combat"))
