@@ -591,7 +591,7 @@ void ALMPlayerController::BeginParryFeedback(ALMBaseCharacter* Enemy)
 	UpdateCombatTime();
 }
 
-// 로컬 Cue에서 성공음을 한 번 내고 일시적인 카메라 표현만 시작한다.
+// 로컬 Cue에서 패링 성공음과 접점 스파크를 재생하고 카메라 표현을 시작한다.
 void ALMPlayerController::PlayParryCue(const FGameplayCueParameters& Parameters)
 {
 	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects || Parameters.Instigator.Get() != GetPawn() || IsPaused()) return;
@@ -604,6 +604,19 @@ void ALMPlayerController::PlayParryCue(const FGameplayCueParameters& Parameters)
 	}
 	// 보스의 세 번째 패링 QTE도 성공음은 내지만 이미 시작한 시퀀스 카메라를 덮지 않는다.
 	if (!CanPlayParryFeedback()) return;
+	// 패링은 피해가 0이므로 일반 피격 경로 대신 성공 Cue에서 준비된 효과를 재사용한다.
+	UNiagaraSystem* ParrySystem = CombatEffects->NormalHit.Get();
+	const float ParryScale = CombatEffects->NormalHitScale;
+	const FVector ParryDirection = Enemy->GetActorLocation() - GetPawn()->GetActorLocation();
+	if (ParrySystem && FMath::IsFinite(ParryScale) && ParryScale > 0.0f && !Parameters.Location.ContainsNaN() && !ParryDirection.ContainsNaN())
+	{
+		UNiagaraComponent* ParryEffect = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ParrySystem, Parameters.Location, ParryDirection.Rotation(), FVector(ParryScale), true, false, ENCPoolMethod::AutoRelease, true);
+		if (ParryEffect)
+		{
+			ParryEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->HitColor);
+			ParryEffect->Activate(true);
+		}
+	}
 	if (ALMPlayerCameraManager* ParryCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager))
 		ParryCamera->StartParryView(Enemy, CombatEffects->ParryZoom, CombatEffects->ParryCameraSeconds, CombatEffects->ParryAimAngle);
 	if (PlayerCameraManager && CombatEffects->ParryShake.IsValid())
