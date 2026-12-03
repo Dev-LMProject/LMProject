@@ -530,6 +530,10 @@ void ALMFieldMonsterCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 {
     if (!HasAuthority() || !IsValid(Parrier)) return;
 
+    // 실제 패링 성공은 반응 애니메이션이 없거나 이미 경직 중이어도 각성 조건에 전달한다.
+    if (ALMPlayerCharacter* ParryPlayer = Cast<ALMPlayerCharacter>(Parrier))
+        ParryPlayer->RecordAwakeningParry(this);
+
     FVector BackDirection = (GetActorLocation() - Parrier->GetActorLocation()).GetSafeNormal2D();
     if (BackDirection.IsNearlyZero())
         BackDirection = Parrier->GetActorForwardVector().GetSafeNormal2D();
