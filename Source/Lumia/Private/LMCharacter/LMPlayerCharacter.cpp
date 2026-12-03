@@ -31,6 +31,19 @@
 #include "GameplayEffect.h"
 #include "TimerManager.h"
 
+namespace
+{
+    // 점프 상승과 접지 시간을 제외하고 이번 하강이 이어진 시간만 더한다.
+    constexpr double CountFallSeconds(double PreviousSeconds, float DeltaSeconds, bool bFalling, double SpeedZ)
+    {
+        return bFalling && SpeedZ < 0.0 ? PreviousSeconds + DeltaSeconds : 0.0;
+    }
+
+    static_assert(CountFallSeconds(2.5, 0.5f, true, -1.0) == 3.0);
+    static_assert(CountFallSeconds(2.5, 0.5f, true, 1.0) == 0.0);
+    static_assert(CountFallSeconds(2.5, 0.5f, false, -1.0) == 0.0);
+}
+
 namespace LMPivot
 {
     const FName Turn(TEXT("Turn"));
@@ -133,6 +146,7 @@ void ALMPlayerCharacter::BeginPlay()
 
     JumpBufferSeconds = FMath::Clamp(
         JumpBufferSeconds, 0.0f, 0.3f);
+    MaxFallSeconds = FMath::Max(MaxFallSeconds, 0.1f);
 
     PivotInputReleaseGrace = FMath::Clamp(PivotInputReleaseGrace, 0.0f, 0.2f);
     PivotBlendOutSeconds = FMath::Clamp(PivotBlendOutSeconds, 0.0f, 0.3f);
@@ -153,7 +167,7 @@ void ALMPlayerCharacter::BeginPlay()
     CameraBoom->TargetArmLength = TargetZoomDistance;
 }
 
-/** 피벗·점프 요청을 검사하고 카메라 줌을 갱신한다. */
+// 피벗·점프·카메라를 갱신하고 현재 플레이어의 추락을 판정한다.
 void ALMPlayerCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -161,6 +175,23 @@ void ALMPlayerCharacter::Tick(float DeltaSeconds)
     UpdatePivot();
     TryBufferedJump();
     UpdateCameraZoom(DeltaSeconds);
+
+    if (bPlayerDeathStarted || !GetController<APlayerController>())
+        return;
+
+    const UCharacterMovementComponent* Movement = GetCharacterMovement();
+    FallSeconds = CountFallSeconds(FallSeconds, DeltaSeconds, Movement->IsFalling(), Movement->Velocity.Z);
+    if (FallSeconds >= MaxFallSeconds || GetActorLocation().Z <= FallDeathZ)
+        StartFallDeath();
+}
+
+// Kill Z에서도 게임 모드가 부활을 마칠 때까지 플레이어의 몸체를 유지한다.
+void ALMPlayerCharacter::FellOutOfWorld(const UDamageType& DamageType)
+{
+    if (GetController<APlayerController>())
+        StartFallDeath();
+    else
+        Super::FellOutOfWorld(DamageType);
 }
 
 /** 입력 실행·해제·취소를 각각 연결하여 입력 상태가 남지 않게 한다. */
@@ -646,6 +677,7 @@ void ALMPlayerCharacter::OnMovementModeChanged(
 
     if (Movement->IsFalling() && PreviousMode != MOVE_Falling)
     {
+        FallSeconds = 0.0;
         bCurrentFallFromJump = false;
 
         if (UsesFreeMovement())
@@ -675,6 +707,8 @@ void ALMPlayerCharacter::OnMovementModeChanged(
 /** 플레이어의 착지 애니메이션 정보를 기록한 뒤 Base의 공통 착지 처리를 호출한다. */
 void ALMPlayerCharacter::Landed(const FHitResult& Hit)
 {
+    // 같은 프레임에 다시 발판을 벗어나도 직전 추락 시간이 이어지지 않게 한다.
+    FallSeconds = 0.0;
     bFreeMovementAtLanding = UsesFreeMovement();
 
     // 부모의 착지 처리 전에 아래 방향 속도를 기록한다.
@@ -853,6 +887,7 @@ void ALMPlayerCharacter::Restart()
 /** 조종 해제 시 GAS 연결과 스캔·이동·점프 요청을 정리한다. */
 void ALMPlayerCharacter::UnPossessed()
 {
+    FallSeconds = 0.0;
     ClearDamageReaction();
     DisconnectAbilitySystem();
 
@@ -1285,6 +1320,20 @@ void ALMPlayerCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
 
     if (ensureMsgf(IsValid(ParriedHitMontage.Get()), TEXT("%s: Assign ParriedHitMontage."), *GetName()))
         PlayAnimMontage(ParriedHitMontage);
+}
+
+// 추락으로 소진한 체력을 반영한 뒤 기존 사망·부활 경로에 전달한다.
+void ALMPlayerCharacter::StartFallDeath()
+{
+    ULMCombatAttributeSet* PlayerStats = DamageAttributes.Get();
+    if (bPlayerDeathStarted || !PlayerStats || !IsAliveForCombat())
+        return;
+
+    // 전투 피격용 각성 보호가 추락 사망을 막거나 사망 뒤 연출을 예약하지 않게 한다.
+    StopAwakeningWatch();
+    const float LostHealth = PlayerStats->GetHealth();
+    PlayerStats->SetHealth(0.0f);
+    HandlePlayerDamage(LostHealth, true);
 }
 
 // 각성 보호가 확정된 타격은 제외하고, 사망 태그를 먼저 붙여 연속 피해와 입력을 차단한다.
