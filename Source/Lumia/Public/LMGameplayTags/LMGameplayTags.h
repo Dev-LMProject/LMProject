@@ -4,6 +4,34 @@
 
 namespace LMGameplayTags
 {
+	// 플레이어가 하나 이상의 진행 중 전투에 참여하고 있다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Combat);
+	// 실제 패링 성공 순간의 카메라와 소리다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Parry);
+	// 실제 타격창에 앞서 재생하는 공격자의 이펙트다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Attack);
+	// 타격창 시작 시 재생하는 공격음이다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_AttackSound);
+	// 실제 사망이 확정된 위치에서 한 번 재생하는 몬스터 폭발이다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Combat_Death);
+	// 로컬 스캔이 시작됐을 때 한 번 재생하는 소리다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Cue_Scan);
+
+	// 이번 Spec의 임시 치명타 결과이며 최종 방어 정책에서 제외될 수 있다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage_Critical);
+	// 한 번 누르기 판정.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Press);
+	// 서로 다른 누름 횟수 판정.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Mash);
+	// 지정 영역의 포인터 드래그 판정.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Drag);
+	// 원이 겹치는 박자에 표시된 키를 누르는 판정.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(QTE_Interaction_Rhythm);
+	// 허용된 연출의 생존 타격.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage_SceneHit);
+	// 허용된 연출의 결정타.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage_SceneFinish);
+
 	/** 입력 액션과 능력을 연결하는 공통 공격 입력 태그. */
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Attack);
 	/** 스캔 입력 태그 */
@@ -14,6 +42,7 @@ namespace LMGameplayTags
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Special);
 	/** 상호작용 입력 액션과 입력 능력을 연결한다. */
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Interact);
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Dash);
 
 	
 	/** 능력이나 루트 모션이 일반 이동 대신 캐릭터 이동을 담당하는 상태. */
@@ -93,4 +122,6 @@ namespace LMGameplayTags
 	
 	// 검 보유 여부를 공격 사용 조건으로 확인한다.
 	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Unlock_Weapon_Sword);
+	// 플레이어가 특수기를 배웠는지 확인할 때 사용한다.
+	LUMIA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Unlock_Attack_Special);
 }

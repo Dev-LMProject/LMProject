@@ -7,9 +7,13 @@
 
 class ACharacter;
 class ALMBaseCharacter;
+class ALMBreakableWall;
+class UAnimInstance;
 class UAnimMontage;
+class UAnimNotifyState;
 class ULMAttackData;
 class ULMAbilityTaskWeaponHitTrace;
+struct FBranchingPointNotifyPayload;
 
 /** 공격을 시작할 수 있는 이동 상태를 지정한다. */
 UENUM(BlueprintType)
@@ -39,7 +43,17 @@ public:
 	/** 회복 관련 사건을 구독한 뒤 기존 블루프린트의 공격 실행을 시작한다. */
 	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 
+	// 현재 공격 몽타주의 패링 창을 연 배치를 기록하거나 비운다.
+	void SetParryWindow(const FBranchingPointNotifyPayload& Payload, const UAnimNotifyState& Notify, bool bOpen);
+
+	// 현재 패링 창에서 첫 유효 타격을 소비한다.
+	bool TryParryHit();
+
 protected:
+	// 패링에 성공한 순간 재생할 반격 섹션이다. 필요한 공격에만 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category = "LM|Attack|Parry")
+	FName ParrySuccessSection = NAME_None;
+
 	/** 능력을 실제로 수행하는 Avatar 캐릭터를 반환한다. */
 	UFUNCTION(BlueprintPure, Category="LM|Attack")
 	ACharacter* GetAttackCharacter() const;
@@ -47,6 +61,14 @@ protected:
 	/** 몽타주를 시작하고 완료·중단·실패를 이 능력의 종료와 연결한다. */
 	UFUNCTION(BlueprintCallable, Category = "LM|Attack")
 	bool PlayAttackMontage(UAnimMontage* Montage, FName StartSection, float RootMotionTranslationScale = 1.0f);
+
+	// 현재 공격의 워프 노티파이가 넘긴 구간에 조준 대상과 접촉 위치를 등록한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Attack|Motion Warping")
+	void RegisterAttackWarp(const FGameplayEventData& Payload, AActor* TargetActor, FName RotationOnlyTarget = NAME_None);
+
+	// 이 공격의 타격창이 열리면 근접 워프의 조준을 마지막 위치에 고정한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Attack|Motion Warping")
+	void LockAttackWarp(const FGameplayEventData& Payload);
 	
 	/** 공격을 시작할 수 있는 이동 상태 조건. 기본값은 지상이며, 낙하 공격은 Airborne으로 설정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack")
@@ -83,6 +105,18 @@ protected:
 	/** 이전 검 판정을 정리한 뒤 현재 공격 몽타주를 지정한 섹션으로 이동한다. */
 	UFUNCTION(BlueprintCallable, Category = "LM|Attack")
 	void JumpAttackMontageSection(FName SectionName);
+
+	// 준비 취소와 분리하여 첫 특수타격의 전환 조건과 1회 소비를 함께 처리한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Special")
+	bool TryStartSpecialAttack(FName SectionName);
+
+	// BP의 새 준비 진입 분기에서만 검사하며 기존 Q 취소는 막지 않는다.
+	UFUNCTION(BlueprintPure, Category = "LM|Special")
+	bool HasFullSpecialCharge() const;
+
+	// 이번 콤보의 준비 입력 창이 바뀔 때 HUD에 현재 조건을 전달한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Special")
+	void SetSpecialPrepareWindow(bool bOpen);
 	
 	/** 지정한 섹션에서만 지상 평타 접근을 사용한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LM|Attack|Approach")
@@ -109,6 +143,32 @@ protected:
 	float RoundTripWindupDistance = 140.893f;
 
 private:
+	// 이 공격이 등록한 이름과 타격 때 고정할지 여부를 함께 보관한다.
+	TMap<FName, bool> AttackWarpTargets;
+
+	// 종료·취소·몽타주 교체 때 이 공격이 등록한 목표만 워핑 컴포넌트에서 지운다.
+	void ClearAttackWarpTargets();
+
+	// 기존 일반 섹션 이동과 특수 첫 타격이 같은 전환 검증을 사용한다.
+	bool TryJumpAttackSection(FName SectionName, bool bSpendSpecialCharge);
+
+	// 같은 GA 실행의 첫 특수타격에서만 소비하며 다음 실행 때 초기화한다.
+	bool bSpecialChargeSpent = false;
+
+	// 열린 패링 창과 이 공격에서 기록한 몽타주 재생을 비운다.
+	void ResetParryState();
+
+	// 현재 몽타주가 기록해 둔 공격 재생과 일치하는지 확인한다.
+	bool HasActiveParryMontage(const UAnimInstance& AnimToCheck, const UAnimMontage& MontageToCheck) const;
+
+	// 재생 ID와 ANS 배치를 같이 보관해 이전 재생이나 타의 알림과 구별한다.
+	TWeakObjectPtr<UAnimInstance> ParryAnim;
+	int32 ParryMontageId = INDEX_NONE;
+	TWeakObjectPtr<const UAnimNotifyState> OpenParryWindow;
+
+	// 열린 창마다 첫 유효 타격에 한 번만 사용한다.
+	bool bParryWindowUsed = false;
+
 	/** 몽타주가 끝까지 재생되면 공격을 정상 종료한다. */
 	UFUNCTION()
 	void HandleAttackMontageCompleted();

@@ -4,21 +4,31 @@
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
 #include "AbilitySystemComponent.h"
+#include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "DrawDebugHelpers.h"
+#include "Engine/HitResult.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMBossMonsterCharacter.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMCombat/LMAbilityTaskWeaponHitTrace.h"
 #include "LMCombat/LMAttackData.h"
 #include "LMCharacter/LMPlayerMeleeMovementComponent.h"
 #include "LMPlayer/LMPlayerController.h"
+#include "LMPlayer/LMPlayerState.h"
+#include "LMInterface/LMBreakable.h"
+#include "MotionWarpingComponent.h"
+#include "RootMotionModifier.h"
 
 /** 공격 능력의 공통 실행 정책과 상태 태그를 설정한다. */
 ULMAttackAbility::ULMAttackAbility()
@@ -71,6 +81,92 @@ ACharacter* ULMAttackAbility::GetAttackCharacter() const
 	return Cast<ACharacter>(GetAvatarActorFromActorInfo());
 }
 
+// 노티파이에서 받은 modifier와 타격 데이터가 이번 공격에 속할 때만 워프를 등록한다.
+void ULMAttackAbility::RegisterAttackWarp(const FGameplayEventData& Payload, AActor* TargetActor, FName RotationOnlyTarget)
+{
+	if (!IsActive() || bIsAbilityEnding) return;
+	ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter());
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!IsValid(Character) || Payload.Instigator.Get() != Character || !ASC || ASC->GetAnimatingAbility() != this)
+		return;
+
+	UMotionWarpingComponent* Warping = Character->FindComponentByClass<UMotionWarpingComponent>();
+	if (!Warping) return;
+
+	// 알림의 템플릿 대신 이 캐릭터의 현재 재생에 붙은 런타임 modifier만 변경한다.
+	URootMotionModifier* const* RuntimeModifier = Warping->GetModifiers().FindByKey(Payload.OptionalObject.Get());
+	URootMotionModifier_Warp* Warp = RuntimeModifier ? Cast<URootMotionModifier_Warp>(*RuntimeModifier) : nullptr;
+	const UAnimMontage* Montage = GetCurrentMontage();
+	if (!Warp || !Montage || Warp->GetAnimation() != Montage || Warp->GetState() != ERootMotionModifierState::Active || Warp->WarpTargetName.IsNone())
+		return;
+
+	const FName TargetName = Warp->WarpTargetName;
+	if (!AttackWarpTargets.Contains(TargetName) && Warping->FindWarpTarget(TargetName))
+	{
+		// 다른 동작의 목표를 따라가지 않도록 이번 워핑 구간만 끈다.
+		Warp->SetState(ERootMotionModifierState::Disabled);
+		return;
+	}
+
+	// 회전 전용 구간은 접촉 소켓이 필요 없고 기존 GA의 회전 전용 이름도 그대로 지원한다.
+	const bool bUseContact = Warp->bWarpTranslation && TargetName != RotationOnlyTarget;
+	FVector ContactOffset = FVector::ZeroVector;
+	bool bHasContact = !bUseContact;
+	if (const ULMAttackData* WindowData = Cast<ULMAttackData>(Payload.OptionalObject2.Get()); bUseContact && IsValid(WindowData))
+	{
+		const FLMTraceSocketPair DefaultPair{WindowData->TraceStartSocket, WindowData->TraceEndSocket};
+		const TConstArrayView<FLMTraceSocketPair> Pairs = WindowData->TraceSocketPairs.IsEmpty() ? MakeArrayView(&DefaultPair, 1) : MakeConstArrayView(WindowData->TraceSocketPairs);
+		const USkeletalMeshComponent* SocketMesh = Character->FindTraceSocketMesh(Pairs);
+		bHasContact = Character->TryCalculateMotionWarpingOffset(Montage, SocketMesh, Pairs[0].StartSocket, Pairs[0].EndSocket, Warp->EndTime, Warp->EndTime, 0.5f, ContactOffset);
+	}
+
+	if ((!bUseContact && !Warp->bWarpRotation) || !bHasContact || !Character->FollowWarpTarget(TargetName, TargetActor, ContactOffset))
+	{
+		// 반복 구간 등록이 실패하면 이전 타의 목표를 새 공격이 사용하지 않게 한다.
+		if (AttackWarpTargets.Remove(TargetName) > 0)
+		{
+			Character->LockWarpTarget(TargetName);
+			Warping->RemoveWarpTarget(TargetName);
+		}
+		return;
+	}
+	Warp->bWarpTranslation = bUseContact;
+	AttackWarpTargets.Add(TargetName, bUseContact);
+}
+
+// 같은 몽타주의 같은 재생에서 열린 타격창만 받고 회전 전용 조준은 발사 시점까지 유지한다.
+void ULMAttackAbility::LockAttackWarp(const FGameplayEventData& Payload)
+{
+	if (AttackWarpTargets.IsEmpty() || !IsActive() || bIsAbilityEnding) return;
+	ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter());
+	const UAnimMontage* Montage = GetCurrentMontage();
+	if (!IsValid(Character) || Payload.Instigator.Get() != Character || !Montage || Payload.OptionalObject.Get() != Montage)
+		return;
+
+	const FAnimMontageInstance* Playing = Character->GetRootMotionAnimMontageInstance();
+	const bool* LockOnHit = AttackWarpTargets.Find(Character->TrackedWarpTargetName);
+	if (LockOnHit && *LockOnHit && Playing && Playing->Montage == Montage && Playing->IsActive() && Payload.EventMagnitude == Playing->GetInstanceID())
+		Character->LockWarpTarget(Character->TrackedWarpTargetName);
+}
+
+// 피벗·접근 등 같은 컴포넌트를 쓰는 다른 동작의 타깃은 소유 목록에 포함되지 않는다.
+void ULMAttackAbility::ClearAttackWarpTargets()
+{
+	if (AttackWarpTargets.IsEmpty()) return;
+	if (ALMBaseCharacter* Character = Cast<ALMBaseCharacter>(GetAttackCharacter()))
+	{
+		if (UMotionWarpingComponent* Warping = Character->FindComponentByClass<UMotionWarpingComponent>())
+		{
+			for (const auto& Entry : AttackWarpTargets)
+			{
+				Character->LockWarpTarget(Entry.Key);
+				Warping->RemoveWarpTarget(Entry.Key);
+			}
+		}
+	}
+	AttackWarpTargets.Reset();
+}
+
 /** 몽타주를 시작하고 완료 / 중단 / 실패를 이 능력의 종료와 연결한다. */
 bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSection, float RootMotionTranslationScale)
 {
@@ -114,7 +210,9 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 	Task->OnCancelled.AddDynamic(this, &ThisClass::HandleAttackMontageAborted);
 
 	// 같은 능력이 다른 몽타주를 시작하면 이전 판정을 먼저 닫는다.
+	ResetParryState();
 	StopWeaponHitTrace();
+	ClearAttackWarpTargets();
 
 	// 첫 루트 이동 전에 목적지와 충돌 응답을 준비한다. 실패한 왕복은 원본 이동으로 재생하지 않는다.
 	if (!PrepareAttackMovement(Montage, StartSection))
@@ -124,6 +222,23 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 	}
 
 	Task->ReadyForActivation();
+
+	// 무기 Task 생성 조건과 독립적으로 이번 GA가 시작한 재생을 기록한다.
+	const FGameplayAbilityActorInfo* const ParryInfo = IsActive() && !bIsAbilityEnding ? GetCurrentActorInfo() : nullptr;
+	const UAbilitySystemComponent* const ParryASC = ParryInfo ? ParryInfo->AbilitySystemComponent.Get() : nullptr;
+	UAnimInstance* const PlayingAnim = ParryInfo ? ParryInfo->GetAnimInstance() : nullptr;
+	if (IsValid(ParryASC) && ParryASC->GetAnimatingAbility() == this && GetCurrentMontage() == Montage && IsValid(PlayingAnim))
+	{
+		const FAnimMontageInstance* const PlayingInstance = PlayingAnim->GetActiveInstanceForMontage(Montage);
+		if (PlayingInstance && !PlayingInstance->IsStopped())
+		{
+			ParryAnim = PlayingAnim;
+			ParryMontageId = PlayingInstance->GetInstanceID();
+			// 실제 재생이 확인된 보스 패턴만 소비하며 뒤이어 생성되는 트레이스에 시전 번호를 넘긴다.
+			if (ALMBossMonsterCharacter* Boss = Cast<ALMBossMonsterCharacter>(GetAttackCharacter()))
+				Boss->OnPatternMontageStarted(GetCurrentAbilitySpecHandle(), GetClass());
+		}
+	}
 
 	// 몽타주 재생 ID가 생긴 뒤 이번 실행을 관찰하는 Task를 만든다.
 	if (IsActive() && IsValid(AttackData.Get()))
@@ -141,6 +256,87 @@ bool ULMAttackAbility::PlayAttackMontage(UAnimMontage* Montage, FName StartSecti
 
 	// 몽타주 시작 실패 시 기존 콜백에서 능력이 종료되었을 수 있다.
 	return IsActive();
+}
+
+// 현재 공격 몽타주의 패링 창을 연 배치를 기록하거나 비운다.
+void ULMAttackAbility::SetParryWindow(const FBranchingPointNotifyPayload& Payload, const UAnimNotifyState& Notify, bool bOpen)
+{
+	if (!IsActive() || bIsAbilityEnding) return;
+	if (ParryMontageId == INDEX_NONE || Payload.MontageInstanceID != ParryMontageId)
+		return;
+
+	// 공격 시작 때 기록한 애님 인스턴스와 현재 알림의 메시·몽타주를 대조한다.
+	const FGameplayAbilityActorInfo* const ParryInfo = GetCurrentActorInfo();
+	const UAnimInstance* const PlayingAnim = ParryAnim.Get();
+	const UAnimMontage* const PlayingMontage = GetCurrentMontage();
+	if (!ParryInfo || !IsValid(PlayingAnim) || PlayingAnim != ParryInfo->GetAnimInstance())
+		return;
+	if (!IsValid(PlayingMontage) || Payload.SequenceAsset != PlayingMontage || Payload.SkelMeshComponent != PlayingAnim->GetSkelMeshComponent())
+		return;
+
+	// 이전 타의 End가 같은 재생에서 새로 열린 창을 닫지 않도록 배치를 대조한다.
+	if (!bOpen)
+	{
+		if (OpenParryWindow.Get() == &Notify)
+			OpenParryWindow.Reset();
+		return;
+	}
+
+	// 같은 공격 재생이 활성 상태일 때 새 창을 연다.
+	if (!HasActiveParryMontage(*PlayingAnim, *PlayingMontage))
+		return;
+
+	// 새 배치가 창을 열 때만 한 번 막을 기회를 준다.
+	if (OpenParryWindow.Get() != &Notify)
+	{
+		OpenParryWindow = &Notify;
+		bParryWindowUsed = false;
+	}
+}
+
+// 현재 몽타주가 기록해 둔 공격 재생과 일치하는지 확인한다.
+bool ULMAttackAbility::HasActiveParryMontage(const UAnimInstance& AnimToCheck, const UAnimMontage& MontageToCheck) const
+{
+	const FAnimMontageInstance* const PlayingInstance = AnimToCheck.GetActiveInstanceForMontage(&MontageToCheck);
+	return PlayingInstance && PlayingInstance->GetInstanceID() == ParryMontageId && !PlayingInstance->IsStopped();
+}
+
+// 현재 패링 창에서 첫 유효 타격을 소비한다.
+bool ULMAttackAbility::TryParryHit()
+{
+	// 현재 공격에 아직 쓸 수 있는 창이 있어야 한다.
+	if (!IsActive() || bIsAbilityEnding || !OpenParryWindow.IsValid() || bParryWindowUsed)
+		return false;
+
+	// 타격 시점에도 창을 연 애님 인스턴스와 몽타주가 유효해야 한다.
+	const FGameplayAbilityActorInfo* const ParryInfo = GetCurrentActorInfo();
+	const UAnimInstance* const PlayingAnim = ParryAnim.Get();
+	const UAnimMontage* const PlayingMontage = GetCurrentMontage();
+	if (!ParryInfo || !IsValid(PlayingAnim) || PlayingAnim != ParryInfo->GetAnimInstance() || !IsValid(PlayingMontage))
+		return false;
+
+	const UAbilitySystemComponent* const ParryASC = ParryInfo->AbilitySystemComponent.Get();
+	if (!IsValid(ParryASC) || ParryASC->GetAnimatingAbility() != this || !HasActiveParryMontage(*PlayingAnim, *PlayingMontage))
+		return false;
+
+	// 다음 타격이 들어오기 전에 이번 창의 사용을 확정한다.
+	bParryWindowUsed = true;
+	if (ALMPlayerState* ParryPlayer = Cast<ALMPlayerState>(ParryASC->GetOwnerActor()))
+		ParryPlayer->AddParryCharge();
+
+	// 반격을 지정한 공격은 현재 패링 창의 남은 시간만 건너뛴다.
+	if (!ParrySuccessSection.IsNone())
+		JumpAttackMontageSection(ParrySuccessSection);
+	return true;
+}
+
+// 열린 패링 창과 이 공격에서 기록한 몽타주 재생을 비운다.
+void ULMAttackAbility::ResetParryState()
+{
+	OpenParryWindow.Reset();
+	bParryWindowUsed = false;
+	ParryAnim.Reset();
+	ParryMontageId = INDEX_NONE;
 }
 
 /** 몽타주가 끝까지 재생되면 공격을 정상 종료한다. */
@@ -169,6 +365,11 @@ void ULMAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, const
 	{
 		return;
 	}
+
+	// 실제 종료가 지연돼도 이 공격이 소유한 패링 창과 워프 목표는 바로 해제한다.
+	ResetParryState();
+	ClearAttackWarpTargets();
+	SetSpecialPrepareWindow(false);
 
 	if (ScopeLockCount > 0)
 	{
@@ -204,6 +405,8 @@ void ULMAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, 
 {
 	// 같은 인스턴스를 재사용하므로 새 실행 번호와 착지 피해 기록을 먼저 준비한다.
 	++LandingDamageRun;
+	bSpecialChargeSpent = false;
+	SetSpecialPrepareWindow(false);
 	bLandingDamageApplied = false;
 	PassReturnTarget.Reset();
 
@@ -315,14 +518,47 @@ void ULMAttackAbility::StopWeaponHitTrace()
 /** 섹션을 건너뛸 때 실제로 재생하지 않은 공간에 검 궤적이 생기지 않도록 처리한다. */
 void ULMAttackAbility::JumpAttackMontageSection(FName SectionName)
 {
+	TryJumpAttackSection(SectionName, false);
+}
+
+// 첫 특수타격에만 사용하며 2타와 준비·취소는 기존 섹션 이동을 유지한다.
+bool ULMAttackAbility::TryStartSpecialAttack(FName SectionName)
+{
+	if (bSpecialChargeSpent) return false;
+	return TryJumpAttackSection(SectionName, true);
+}
+
+// 기존 PlayerState 자원을 직접 읽어 BP에 중복 수치를 만들지 않는다.
+bool ULMAttackAbility::HasFullSpecialCharge() const
+{
+	const UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponentFromActorInfo();
+	const ALMPlayerState* SpecialPlayer = PlayerASC ? Cast<ALMPlayerState>(PlayerASC->GetOwnerActor()) : nullptr;
+	return SpecialPlayer && SpecialPlayer->HasFullSpecialCharge();
+}
+
+// 입력 창 소유자를 함께 전달하여 종료된 공격의 늦은 알림을 구별한다.
+void ULMAttackAbility::SetSpecialPrepareWindow(bool bOpen)
+{
+	const UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponentFromActorInfo();
+	if (ALMPlayerState* SpecialPlayer = PlayerASC ? Cast<ALMPlayerState>(PlayerASC->GetOwnerActor()) : nullptr)
+		SpecialPlayer->SetSpecialPrepareWindow(this, bOpen);
+}
+
+// 전환 실패 시 과금하지 않고 실제 첫 타격 시작에서만 게이지를 소비한다.
+bool ULMAttackAbility::TryJumpAttackSection(FName SectionName, bool bSpendSpecialCharge)
+{
 	UAbilitySystemComponent* AttackerASC = GetAbilitySystemComponentFromActorInfo();
 	UAnimMontage* Montage = GetCurrentMontage();
 
 	// 다른 능력이 재생 중인 몽타주나 존재하지 않는 섹션에는 영향을 주지 않는다.
-	if (!IsActive() || !IsValid(AttackerASC) || AttackerASC->GetAnimatingAbility() != this || !IsValid(Montage) || Montage->GetSectionIndex(SectionName) == INDEX_NONE)
+	if (!IsActive() || bIsAbilityEnding || !IsValid(AttackerASC) || AttackerASC->GetAnimatingAbility() != this || !IsValid(Montage) || Montage->GetSectionIndex(SectionName) == INDEX_NONE)
 	{
-		return;
+		return false;
 	}
+	ALMPlayerState* SpecialPlayer = Cast<ALMPlayerState>(AttackerASC->GetOwnerActor());
+	if (bSpendSpecialCharge && (!SpecialPlayer || !SpecialPlayer->HasFullSpecialCharge()))
+		return false;
+	const uint32 AttackRun = LandingDamageRun;
 
 	// 점프 후 발생할 Notify가 새 타격 기록을 시작할 수 있도록 이전 상태를 먼저 비운다.
 	if (IsValid(WeaponHitTraceTask.Get()))
@@ -334,10 +570,27 @@ void ULMAttackAbility::JumpAttackMontageSection(FName SectionName)
 	if (!PrepareAttackMovement(Montage, SectionName))
 	{
 		HandleAttackMontageAborted();
-		return;
+		return false;
 	}
 
+	// 이동 준비 중 취소·재시작된 실행은 이전 요청의 소비나 섹션 이동을 이어가지 않는다.
+	if (!IsActive() || bIsAbilityEnding || LandingDamageRun != AttackRun || AttackerASC->GetAnimatingAbility() != this || GetCurrentMontage() != Montage)
+		return false;
+	if (bSpendSpecialCharge)
+	{
+		// 이미 끝난 재생을 되살리거나 이동 준비 중 바뀐 자원으로 시작하지 않는다.
+		const UAnimInstance* PlayingAnim = CurrentActorInfo ? CurrentActorInfo->GetAnimInstance() : nullptr;
+		const FAnimMontageInstance* PlayingInstance = PlayingAnim ? PlayingAnim->GetActiveInstanceForMontage(Montage) : nullptr;
+		if (!PlayingInstance || PlayingInstance->IsStopped() || !SpecialPlayer->HasFullSpecialCharge())
+			return false;
+		bSpecialChargeSpent = true;
+	}
+
+	/* UE 5.8의 섹션 이동 알림은 큐에 들어간다. 첫 타격 위치를 먼저 확정하고
+	   같은 호출에서 소비하여 HUD 콜백의 취소가 시작 전 과금으로 바뀌지 않게 한다. */
+	OpenParryWindow.Reset();
 	MontageJumpToSection(SectionName);
+	return !bSpendSpecialCharge || SpecialPlayer->TrySpendSpecialCharge();
 }
 
 // 현재 포커스를 한 번 읽어 공격 종류에 맞는 이동과 공통 공격 대상을 준비한다.
@@ -446,6 +699,7 @@ void ULMAttackAbility::ApplyLandingAreaDamage(const FGameplayEventData& LandingE
         return;
     }
 
+    const UAbilitySystemComponent* AttackerASC = GetAbilitySystemComponentFromActorInfo();
     UWorld* World = Attacker->GetWorld();
     const ULMAttackData* LandingData = LandingAttackData.Get();
     const FHitResult* LandingHit = LandingEvent.ContextHandle.GetHitResult();
@@ -480,6 +734,9 @@ void ULMAttackAbility::ApplyLandingAreaDamage(const FGameplayEventData& LandingE
     FCollisionObjectQueryParams ObjectQuery;
     ObjectQuery.AddObjectTypesToQuery(ECC_Pawn);
     ObjectQuery.AddObjectTypesToQuery(ECC_GameTraceChannel4); // LMEnemyBody
+	// 살아 있는 플레이어의 착지라면 환경 피격 상자도 후보로 조회한다.
+	if (Attacker->IsPlayerControlled() && Attacker->IsAliveForCombat())
+		ObjectQuery.AddObjectTypesToQuery(ECC_WorldDynamic);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(LMLandingAreaDamage), false, Attacker);
 
     // 자신에게 부착된 무기가 자신의 충격파를 가리지 않게 한다.
@@ -495,6 +752,9 @@ void ULMAttackAbility::ApplyLandingAreaDamage(const FGameplayEventData& LandingE
         DrawDebugCylinder(World, Origin - FVector::UpVector * HalfHeight, Origin + FVector::UpVector * HalfHeight, Radius, 48, FColor::Cyan, false, 1.0f, 0, 2.0f);
 
     TSet<TWeakObjectPtr<AActor>> ProcessedReceivers;
+	
+	// 이번 착지에서 물체마다 한 번씩, 당시 맞은 부품과 접점을 함께 기억한다.
+	TMap<TWeakObjectPtr<AActor>, FHitResult> PendingBreakHits;
 
     // 바닥 자체에 선이 막히지 않도록 접점보다 조금 높은 위치에서 검사한다.
     const float SightHeight = FMath::Min(20.0f, HalfHeight * 0.5f);
@@ -507,6 +767,37 @@ void ULMAttackAbility::ApplyLandingAreaDamage(const FGameplayEventData& LandingE
         {
             break;
         }
+
+        // 패링으로 경직되면 공격 취소가 완료되기 전에도 남은 타격을 보내지 않는다.
+        if (!IsValid(AttackerASC) || AttackerASC->HasMatchingGameplayTag(LMGameplayTags::State_Stunned))
+            break;
+    	
+    	AActor* HitActor = Overlap.GetActor();
+    	UPrimitiveComponent* HitBody = Overlap.GetComponent();
+
+    	// 플레이어가 살아 있고 이번 오버랩이 지정된 피격 상자에서 나온 것인지 확인한다.
+    	if (Attacker->IsPlayerControlled() && Attacker->IsAliveForCombat() && ILMBreakable::IsHitBody(HitActor, HitBody, WallChannel))
+    	{
+    		// 직접 디딘 상자라면 착지 이벤트의 실제 접점을 그대로 사용한다.
+    		const bool bLandedOnBody = LandingHit->GetActor() == HitActor && LandingHit->GetComponent() == HitBody;
+    		FVector Surface = Origin;
+    		if (!bLandedOnBody && HitBody->GetClosestPointOnCollision(VisibilityStart, Surface) <= 0.0f)
+    			continue;
+
+    		// 첫 오버랩은 큰 박스로 후보만 모은다. 실제 착지 반경과 높이를 둘 다 만족해야 한다.
+    		if (FVector::DistSquared2D(Origin, Surface) > FMath::Square(static_cast<double>(Radius)) || FMath::Abs(Surface.Z - Origin.Z) > HalfHeight)
+    			continue;
+
+    		// 목표 상자만 이번 가림선에서 제외한다. 다른 문이나 벽이 앞에 있으면 충격이 닿지 않는다.
+    		FCollisionQueryParams CoverQuery = Query;
+    		CoverQuery.AddIgnoredComponent(HitBody);
+    		if (World->LineTraceTestByChannel(VisibilityStart, Surface, WallChannel, CoverQuery))
+    			continue;
+
+    		// 여기서 바로 문을 열면 뒤쪽 적의 가림 판정이 달라지므로 접점만 저장한다.
+    		PendingBreakHits.Add(TWeakObjectPtr<AActor>(HitActor), FHitResult(HitActor, HitBody, Surface, FVector::ZeroVector));
+    		continue;
+    	}
 
         ALMBaseCharacter* Receiver = Cast<ALMBaseCharacter>(Overlap.GetActor());
         if (!IsValid(Receiver) || Receiver == Attacker || ProcessedReceivers.Contains(TWeakObjectPtr<AActor>(Receiver)))
@@ -559,4 +850,25 @@ void ULMAttackAbility::ApplyLandingAreaDamage(const FGameplayEventData& LandingE
         // 바닥 충돌을 적의 피격점으로 전달하지 않고 기존 GAS 피해 접수만 재사용한다.
         Receiver->ReceiveCombatDamage(Attacker, LandingData, FHitResult());
     }
+	
+	// 적 판정이 끝난 뒤에만 환경 물체를 부숴 같은 충격이 열린 통로 너머로 새지 않게 한다.
+	for (const auto& Pair : PendingBreakHits)
+	{
+		// 이전 대상의 반응으로 공격이 끝났거나 공격자가 사망했으면 남은 이벤트를 보내지 않는다.
+		if (!IsActive() || bIsAbilityEnding || LandingDamageRun != CurrentRun || GetAvatarActorFromActorInfo() != Attacker || !IsValid(Attacker) || !Attacker->IsAliveForCombat())
+			break;
+
+		// 패링 이후에는 같은 착지 공격의 환경 타격도 중단한다.
+		if (!IsValid(AttackerASC) || AttackerASC->HasMatchingGameplayTag(LMGameplayTags::State_Stunned))
+			break;
+
+		AActor* HitActor = Pair.Key.Get();
+		const FHitResult& SavedHit = Pair.Value;
+
+		// 다른 반응으로 물체가 사라졌거나 피격 상자가 이미 꺼졌을 수 있다.
+		if (!ILMBreakable::IsHitBody(HitActor, SavedHit.GetComponent(), WallChannel))
+			continue;
+
+		ILMBreakable::Execute_ReceiveBreakHit(HitActor, Origin, SavedHit.ImpactPoint);
+	}
 }

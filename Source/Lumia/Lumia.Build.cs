@@ -16,19 +16,24 @@ public class Lumia : ModuleRules
 			 "GameplayTags",
 			 "GameplayAbilities",
 			 "GameplayTasks",
-			 "SlateCore"
+			 "SlateCore",
+			 "InputCore"
 		});
 
 		// 입력, 카메라 시퀀스, 이동 애니메이션 계산에서 사용하는 모듈.
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"InputCore",
+			"Slate",
 			"EnhancedInput",
 			"LevelSequence",
 			"MovieScene",
 			"AnimationLocomotionLibraryRuntime",
 			"MotionWarping",
-			"AIModule"
+			"AIModule",
+			"StateTreeModule",
+			"GameplayStateTreeModule",
+			"NavigationSystem",
+			"Niagara"
 		});
 
 		if (Target.bBuildEditor)

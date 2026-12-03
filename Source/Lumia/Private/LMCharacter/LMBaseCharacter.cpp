@@ -1,13 +1,138 @@
 #include "LMCharacter/LMBaseCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimTypes.h"
+#include "BoneContainer.h"
+#include "BonePose.h"
 #include "LMAbilitySystem/LMAbilitySystemComponent.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "GameplayEffect.h"
+#include "LMCombat/LMAttackAbility.h"
 #include "LMCombat/LMAttackData.h"
 #include "LMCombat/LMCombatAttributeSet.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "GameplayAbilitySpec.h"
+#include "Kismet/GameplayStatics.h"
+#include "LMCombat/LMDodgeAbility.h"
+#include "LMComponent/LMScanComponent.h"
+#include "LMPlayer/LMPlayerController.h"
+#include "Misc/MemStack.h"
+#include "MotionWarpingComponent.h"
+#include "RootMotionModifier.h"
+#include "Sound/SoundBase.h"
+
+namespace
+{
+	// 사운드 애셋을 읽은 뒤 스트리밍 음원의 첫 재생 청크도 미리 요청한다.
+	void PrimeFeedbackSounds(TSharedPtr<FStreamableHandle> LoadedFeedback)
+	{
+		if (!LoadedFeedback) return;
+		TArray<USoundBase*> Sounds;
+		LoadedFeedback->GetLoadedAssets(Sounds);
+		for (USoundBase* LoadedSound : Sounds)
+		{
+			if (LoadedSound)
+				UGameplayStatics::PrimeSound(LoadedSound);
+		}
+	}
+}
+
+// 같은 애셋을 여러 타격에서 지정해도 한 번만 요청한다.
+void FLMBossCombatFeedback::AddAssetPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	if (!Sound.IsNull())
+		Paths.AddUnique(Sound.ToSoftObjectPath());
+	if (!Effect.IsNull())
+		Paths.AddUnique(Effect.ToSoftObjectPath());
+}
+
+// BP의 BeginPlay가 첫 공격을 시작할 수 있으므로 부모 호출 전에 로드를 요청한다.
+void ALMBaseCharacter::BeginPlay()
+{
+	TArray<FSoftObjectPath> Paths;
+	CollectFeedbackPaths(Paths);
+	if (!Paths.IsEmpty())
+		CombatFeedbackLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths), FStreamableDelegateWithHandle::CreateStatic(&PrimeFeedbackSounds));
+	Super::BeginPlay();
+}
+
+// 유효한 공격 데이터의 슬롯과 이 몸체의 스캔 사운드를 모은다.
+void ALMBaseCharacter::CollectFeedbackPaths(TArray<FSoftObjectPath>& Paths) const
+{
+	for (const auto& Entry : AttackFeedback)
+	{
+		if (IsValid(Entry.Key.Get()))
+			Entry.Value.AddAssetPaths(Paths);
+	}
+	const ULMScanComponent* Scan = FindComponentByClass<ULMScanComponent>();
+	if (Scan && !Scan->ScanSound.IsNull())
+		Paths.AddUnique(Scan->ScanSound.ToSoftObjectPath());
+}
+
+// 실제 타격 데이터를 Cue에 실어 같은 GA의 각 타가 자신의 소켓과 BP 설정을 쓰게 한다.
+void ALMBaseCharacter::ExecuteAttackCue(FGameplayTag CueTag, const ULMAttackData* HitData, USkeletalMeshComponent* StrikeMesh)
+{
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	if (!IsValid(ASC) || ASC->GetAvatarActor() != this || !IsValid(HitData) || !IsValid(StrikeMesh)) return;
+	const FLMBossCombatFeedback* Feedback = AttackFeedback.Find(HitData);
+	if (CueTag == LMGameplayTags::Cue_Combat_Attack)
+	{
+		if (!HitData->bPlayStrikeEffect && (!Feedback || Feedback->Effect.IsNull())) return;
+	}
+	else if (CueTag == LMGameplayTags::Cue_Combat_AttackSound)
+	{
+		// 일반 몬스터는 공용 전투 DA에서 소리를 고르므로 개체별 소리 설정이 없어도 전달한다.
+		if ((!Feedback || Feedback->Sound.IsNull()) && !IsA<ALMFieldMonsterCharacter>()) return;
+	}
+	else
+		return;
+
+	FGameplayCueParameters Cue;
+	Cue.Instigator = this;
+	Cue.SourceObject = HitData;
+	Cue.TargetAttachComponent = StrikeMesh;
+	Cue.Location = StrikeMesh->GetSocketLocation(HitData->GetStrikeSocket());
+	ASC->ExecuteGameplayCue(CueTag, Cue);
+}
+
+// 공격은 공격자의 월드에 표시하고 스캔음은 소유 플레이어에게만 들려준다.
+void ALMBaseCharacter::GameplayCueDefaultHandler(EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
+{
+	if (EventType != EGameplayCueEvent::Executed) return;
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_Death)
+	{
+		if (ALMPlayerController* DeathController = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+			DeathController->PlayDeathEffect(Parameters);
+		return;
+	}
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Combat_Parry)
+	{
+		if (ALMPlayerController* ParryController = Cast<ALMPlayerController>(GetController()))
+			ParryController->PlayParryCue(Parameters);
+		return;
+	}
+	if (Parameters.MatchedTagName == LMGameplayTags::Cue_Scan)
+	{
+		const ULMScanComponent* Scan = Cast<ULMScanComponent>(Parameters.SourceObject.Get());
+		if (IsValid(Scan) && Scan->GetOwner() == this && IsPlayerControlled() && IsLocallyControlled() && Scan->ScanSound.IsValid())
+			UGameplayStatics::PlaySound2D(this, Scan->ScanSound.Get());
+		return;
+	}
+	if (Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_Attack && Parameters.MatchedTagName != LMGameplayTags::Cue_Combat_AttackSound)
+		return;
+
+	const ULMAttackData* HitData = Cast<ULMAttackData>(Parameters.SourceObject.Get());
+	if (!IsValid(HitData)) return;
+	if (ALMPlayerController* LocalController = Cast<ALMPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+		LocalController->PlayAttackFeedback(*HitData, AttackFeedback.Find(HitData), Parameters);
+}
 
 /** 공통 GAS 연결을 관리할 캐릭터 기반을 생성한다. */
 /** 모든 캡슐형 전투 캐릭터가 같은 몸체 충돌 기본값을 사용하도록 한다. */
@@ -99,6 +224,16 @@ void ALMBaseCharacter::InitializeAbilitySystem(AActor* AbilityOwner, ULMAbilityS
 		AbilityTagChangedHandle = AbilitySystem->RegisterGenericGameplayTagEvent().AddUObject(this, &ThisClass::HandleAbilityTagChanged);
 	}
 
+	// 이 몸체의 첫 연결에서만 초기화하고 UI 구독보다 먼저 종류별 HP를 확정한다.
+	if (!bCombatStatsInitialized)
+	{
+		ULMCombatAttributeSet* CombatStats = const_cast<ULMCombatAttributeSet*>(AbilitySystem->GetSet<ULMCombatAttributeSet>());
+		if (CombatStats && ensureMsgf(StartHealth >= 1 && StartHealth <= 100000 && CombatStats->SetCriticalSettings(CriticalChance, CriticalStep, CriticalLimit, CriticalDamagePercent), TEXT("%s: Invalid starting combat settings."), *GetName()))
+		{
+			bCombatStatsInitialized = true;
+			CombatStats->StartNewLife(StartHealth);
+		}
+	}
 	OnAbilitySystemReady();
 
 	if (CachedAbilitySystem.Get() == AbilitySystem && AbilitySystem->GetAvatarActor() == this)
@@ -185,9 +320,23 @@ void ALMBaseCharacter::OnAbilitySystemReady()
 	ensureMsgf(Capsule->GetCollisionResponseToChannel(ECC_GameTraceChannel3) == ECR_Overlap, TEXT("%s: Capsule LMCombatHit must be Overlap."), *GetName());
 
 	// 충돌 검사를 사용하는 메시만 확인하여 몸체 캡슐과의 중복 충돌을 방지한다.
-	const bool bMeshValid = !CharacterMesh->IsQueryCollisionEnabled() || (CharacterMesh->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore && CharacterMesh->GetCollisionResponseToChannel(ECC_GameTraceChannel4) == ECR_Ignore && CharacterMesh->GetCollisionResponseToChannel(ECC_GameTraceChannel3) == ECR_Ignore);
+	//ECC_GameTraceChannel3 = LMCombatHit
+	//ECC_GameTraceChannel4 = LMEnemyBody
+	
+	// Query 충돌을 사용하는 메시만 채널별로 검사한다.
+	if (CharacterMesh->IsQueryCollisionEnabled())
+	{
+		const ECollisionResponse PawnResponse = CharacterMesh->GetCollisionResponseToChannel(ECC_Pawn);
+		const ECollisionResponse EnemyBodyResponse = CharacterMesh->GetCollisionResponseToChannel(ECC_GameTraceChannel4);
+		const ECollisionResponse CombatHitResponse = CharacterMesh->GetCollisionResponseToChannel(ECC_GameTraceChannel3);
 
-	ensureMsgf(bMeshValid, TEXT("%s: Query-enabled mesh must ignore Pawn, LMEnemyBody and LMCombatHit."), *GetName());
+		// 이동 충돌은 캡슐이 담당하므로 메시의 몸체 채널은 Ignore여야 한다.
+		ensureMsgf(PawnResponse == ECR_Ignore, TEXT("%s: Mesh [Pawn] must be Ignore. Actual=%d"), *GetName(), static_cast<int32>(PawnResponse));
+		ensureMsgf(EnemyBodyResponse == ECR_Ignore, TEXT("%s: Mesh [LMEnemyBody] must be Ignore. Actual=%d"), *GetName(), static_cast<int32>(EnemyBodyResponse));
+
+		// 메시 피격을 위한 Overlap은 허용하되 전투 Trace를 막는 Block은 금지한다.
+		ensureMsgf(CombatHitResponse == ECR_Ignore || CombatHitResponse == ECR_Overlap, TEXT("%s: Mesh [LMCombatHit] must be Ignore or Overlap. Actual=%d"), *GetName(), static_cast<int32>(CombatHitResponse));
+	}
 }
 
 /** 연결·태그 변경을 각 캐릭터의 행동 정책에 반영할 파생 클래스의 확장 지점이다. */
@@ -247,6 +396,11 @@ void ALMBaseCharacter::Landed(const FHitResult& Hit)
 /** 캐릭터 종료 시 남은 GAS 연결을 해제하고 부모 종료 처리를 수행한다. */
 void ALMBaseCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// 맵을 떠나면 대기 중인 프리로드 콜백과 이 몸체가 보관한 참조를 해제한다.
+	if (CombatFeedbackLoad)
+		CombatFeedbackLoad->CancelHandle();
+	CombatFeedbackLoad.Reset();
+
 	// 파생 클래스가 종료 순서상 먼저 해제한 경우 같은 정리를 반복하지 않는다.
 	if (CachedAbilitySystem.IsValid() || AbilityTagChangedHandle.IsValid())
 	{
@@ -256,95 +410,140 @@ void ALMBaseCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-/** 캐릭터 종류와 관계없이 공격 출처를 보존해 이 피격자에게 피해를 적용하고 HP 계산은 AttributeSet에 맡긴다. */
+// 공유 공격 데이터에서 피해를 읽고 일반 타격의 검증과 방어 판정을 요청한다.
 void ALMBaseCharacter::ReceiveCombatDamage(AActor* DamageSource, const ULMAttackData* AttackData, const FHitResult& HitResult)
 {
-    // this는 피격자다. 권한이 없거나 파괴 중인 몸체에서는 HP 변경을 요청하지 않는다.
-    if (!HasAuthority() || IsActorBeingDestroyed())
+    if (!IsValid(AttackData)) return;
+    ALMBaseCharacter* SourceBody = Cast<ALMBaseCharacter>(DamageSource);
+    if (!IsValid(SourceBody)) return;
+    ApplyCombatDamage(SourceBody, SourceBody->GetAttackDamage(AttackData), AttackData, HitResult, FGameplayTag());
+}
+
+// 플레이어와 보스는 기존 DA의 일반 피해를 그대로 사용한다.
+float ALMBaseCharacter::GetAttackDamage(const ULMAttackData* AttackData) const
+{
+    return IsValid(AttackData) ? AttackData->BaseDamage : 0.0f;
+}
+
+// 일반 피해와 시연 피해가 같은 출처·GE·속성·사망 경로를 사용하도록 적용 부분을 공유한다.
+bool ALMBaseCharacter::ApplyCombatDamage(ALMBaseCharacter* DamageSource, float RequestedDamage, const ULMAttackData* AttackData, const FHitResult& HitResult, FGameplayTag SceneTag)
+{
+    if (!HasAuthority() || IsActorBeingDestroyed()) return false;
+    if (!IsValid(DamageSource) || DamageSource->IsActorBeingDestroyed() || DamageSource->GetWorld() != GetWorld())
+        return false;
+    int32 DamageValue = 0;
+    if (!ULMCombatAttributeSet::TryGetDamage(RequestedDamage, 100, DamageValue))
     {
-        return;
+        UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: Damage must be a whole number from 0 to 100000: %f"), *GetNameSafe(AttackData), RequestedDamage);
+        return false;
     }
 
-    // DamageSource는 공격한 캐릭터다. 공격 출처나 피해 입력을 읽을 수 없으면 중단한다.
-    if (!IsValid(DamageSource) || DamageSource->IsActorBeingDestroyed() || !IsValid(AttackData))
+    // 명시한 두 시연 이유만 방어와 일반 피해 제한을 우회할 수 있다.
+    const bool bSceneHit = SceneTag == LMGameplayTags::Damage_SceneHit || SceneTag == LMGameplayTags::Damage_SceneFinish;
+    if (SceneTag.IsValid() && !bSceneHit) return false;
+    if (bSceneHit)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: Invalid attacker or attack data."), *GetName());
-        return;
+        if (!IsHostileTo(DamageSource) || !IsAliveForCombat() || !DamageSource->IsAliveForCombat())
+            return false;
     }
-	
-	// 다른 호출 경로에서도 아군 피해와 보스 무적을 동일한 규칙으로 거부한다.
-	if (!CanReceiveAttackFrom(Cast<ALMBaseCharacter>(DamageSource)))
-	{
-		return;
-	}
-
-    // 공유 DataAsset은 읽기만 한다. 음수·비정상 수치는 거부하며 0은 AttributeSet에서 피해 없이 소비한다.
-    const float BaseDamage = AttackData->BaseDamage;
-    if (!FMath::IsFinite(BaseDamage) || BaseDamage < 0.0f)
+    else if (!IsValid(AttackData) || !CanReceiveAttackFrom(DamageSource))
     {
-        return;
+        return false;
     }
 
-    // 피격자가 사용하는 ASC다. 플레이어·일반 몬스터·보스 중 누구든 최종 피해 적용 대상이 된다.
     UAbilitySystemComponent* ReceiverASC = GetAbilitySystemComponent();
-
-    // 공격자가 사용하는 ASC다. 실제 소유 위치와 관계없이 공격 출처를 가진 Context와 Spec을 만든다.
-    UAbilitySystemComponent* AttackerASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(DamageSource);
-
-    // Owner는 PlayerState일 수도 있지만 Avatar는 현재 몸체여야 한다. 교체 전 몸체와 남은 연결을 거부한다.
+    UAbilitySystemComponent* AttackerASC = DamageSource->GetAbilitySystemComponent();
     if (!IsValid(ReceiverASC) || ReceiverASC->GetAvatarActor() != this || !IsValid(AttackerASC) || AttackerASC->GetAvatarActor() != DamageSource)
     {
         UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: Attacker or receiver ASC is not ready."), *GetName());
-        return;
+        return false;
     }
 
-    // 공격자의 수치와 혼동하지 않도록 피격자에게 이미 등록된 전투 속성만 조회한다.
     const ULMCombatAttributeSet* ReceiverAttributes = ReceiverASC->GetSet<ULMCombatAttributeSet>();
-    if (!ReceiverAttributes)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: CombatAttributeSet is missing."), *GetName());
-        return;
-    }
+    if (!ReceiverAttributes || ReceiverAttributes->GetHealth() <= 0.0f || ReceiverASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
+        return false;
 
-    // HP 소진이나 기존 사망 상태에서는 추가 피해를 막되, 이 함수가 사망·무력화를 결정하지는 않는다.
-    if (ReceiverAttributes->GetHealth() <= 0.0f || ReceiverASC->HasMatchingGameplayTag(LMGameplayTags::State_Dead))
-    {
-        return;
-    }
-
-    // GE의 기본 객체(CDO)는 설정 확인용이다. 아직 효과를 적용하지 않으며 Instant 정책만 허용한다.
     const UGameplayEffect* DamageEffectDefaults = DamageEffectClass.GetDefaultObject();
     if (!IsValid(DamageEffectDefaults) || DamageEffectDefaults->DurationPolicy != EGameplayEffectDurationType::Instant)
     {
         UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: Assign the Instant GE_LM_Damage."), *GetName());
-        return;
+        return false;
     }
 
-    // 피격자가 접수하더라도 피해 출처는 공격자다. 공격자 ASC의 Owner·Avatar를 기준으로 Context를 만든다.
+    // Owner가 PlayerState여도 EffectCauser에는 공격자 몸체가 남는다.
     FGameplayEffectContextHandle DamageContext = AttackerASC->MakeEffectContext();
-
-    // 어떤 공격 데이터를 사용했는지 기록한다. 피해 숫자는 아래 SetByCaller로 별도 전달한다.
-    DamageContext.AddSourceObject(AttackData);
-
-    // 충돌 정보가 있으면 Context에 복사한다. 실제 적중 판정과 중복 타격 제한은 호출자가 담당한다.
+    if (AttackData)
+        DamageContext.AddSourceObject(AttackData);
     if (HitResult.GetActor())
-    {
         DamageContext.AddHitResult(HitResult, true);
-    }
 
-    // 이번 피해 요청 전용 Spec을 만든다. 1.0은 GE 레벨이며 피해량이나 피해 배율이 아니다.
     FGameplayEffectSpecHandle DamageSpec = AttackerASC->MakeOutgoingSpec(DamageEffectClass, 1.0f, DamageContext);
-    if (!DamageSpec.IsValid())
+    if (!DamageSpec.IsValid()) return false;
+    if (bSceneHit)
+        DamageSpec.Data->AddDynamicAssetTag(SceneTag);
+
+    // 일반 유효 타격만 저스트 회피와 패링을 거치며 시연 예외는 이 Spec에만 남긴다.
+    if (!bSceneHit && RequestedDamage > 0.0f)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[LMCombat] %s: Failed to create damage Spec."), *GetName());
-        return;
+        for (const FGameplayAbilitySpec& DodgeSpec : ReceiverASC->GetActivatableAbilities())
+        {
+            if (!DodgeSpec.IsActive())
+                continue;
+            ULMDodgeAbility* const DodgeAbility = Cast<ULMDodgeAbility>(DodgeSpec.GetPrimaryInstance());
+            if (DodgeAbility && DodgeAbility->TryAvoidDamage()) return false;
+        }
+        ULMAttackAbility* const ParryAbility = Cast<ULMAttackAbility>(ReceiverASC->GetAnimatingAbility());
+        if (ParryAbility && ParryAbility->TryParryHit())
+        {
+            DamageSource->ReceiveParryReaction(this);
+            // 게임 상태는 명시적으로 연결하고 Cue에는 표현에 필요한 실제 공격자를 보낸다.
+            if (ALMPlayerController* ParryController = Cast<ALMPlayerController>(GetController()))
+            {
+                ParryController->BeginParryFeedback(DamageSource);
+                FGameplayCueParameters ParryCue;
+                ParryCue.Instigator = this;
+                ParryCue.EffectCauser = DamageSource;
+                ParryCue.Location = HitResult.bBlockingHit ? FVector(HitResult.ImpactPoint) : GetActorLocation();
+                ReceiverASC->ExecuteGameplayCue(LMGameplayTags::Cue_Combat_Parry, ParryCue);
+            }
+            return false;
+        }
     }
 
-    // GE가 같은 DataTag로 읽을 기본 피해를 저장한다. 이 시점에는 아직 HP를 변경하지 않는다.
-    DamageSpec.Data->SetSetByCallerMagnitude(LMGameplayTags::Data_Damage, BaseDamage);
-
-    // 공격 출처가 담긴 Spec을 피격자 자신에게 적용한다. HP 차감·소진 결과 알림은 AttributeSet이 담당한다.
+    // 방어를 통과한 타격만 판정한다. 공격자의 누적 확정은 실제 HP 감소 지점에서 한다.
+    const ULMCombatAttributeSet* AttackerStats = AttackerASC->GetSet<ULMCombatAttributeSet>();
+    if (!bSceneHit && DamageValue > 0 && AttackData->bAllowCritical && AttackerStats && AttackerStats->RollCritical())
+    {
+        if (!ULMCombatAttributeSet::TryGetDamage(RequestedDamage, AttackerStats->GetCriticalDamagePercent(), DamageValue))
+            return false;
+        DamageSpec.Data->AddDynamicAssetTag(LMGameplayTags::Damage_Critical);
+    }
+    DamageSpec.Data->SetSetByCallerMagnitude(LMGameplayTags::Data_Damage, static_cast<float>(DamageValue));
     ReceiverASC->ApplyGameplayEffectSpecToSelf(*DamageSpec.Data.Get());
+    return true;
+}
+
+// 별도 규칙이 없는 캐릭터의 피해량은 바꾸지 않는다.
+float ALMBaseCharacter::ChangeIncomingDamage(const FGameplayEffectSpec&, float RequestedDamage, float, float, bool&)
+{
+    return RequestedDamage;
+}
+
+// 유효한 배율만 허용하며 전역 시간이나 다른 액터의 속도는 바꾸지 않는다.
+void ALMBaseCharacter::SetParryTimeScale(float TimeScale)
+{
+    if (!FMath::IsFinite(TimeScale) || TimeScale <= 0.0f) return;
+    CustomTimeDilation = TimeScale;
+}
+
+// 기본 캐릭터에는 피해 계산 뒤 실행할 예약 반응이 없다.
+void ALMBaseCharacter::FinishCombatDamage()
+{
+}
+
+// 캐릭터 종류에 따라 필요한 경우에만 패링 반응을 구현한다.
+void ALMBaseCharacter::ReceiveParryReaction(ALMBaseCharacter*)
+{
 }
 
 /** 진영 관계는 생존 여부와 분리하여 몸체 충돌 처리에서도 사용한다. */
@@ -372,4 +571,217 @@ bool ALMBaseCharacter::CanBeAttackTargetFor(const ALMBaseCharacter* Attacker) co
 bool ALMBaseCharacter::CanReceiveAttackFrom(const ALMBaseCharacter* Attacker) const
 {
 	return bCanReceiveCombatDamage && IsHostileTo(Attacker) && IsAliveForCombat() && Attacker->IsAliveForCombat();
+}
+
+// 모든 소켓 쌍이 있는 본체를 우선하고, 같은 포즈를 쓰는 무기 메시까지 확인한다.
+USkeletalMeshComponent* ALMBaseCharacter::FindTraceSocketMesh(TConstArrayView<FLMTraceSocketPair> SocketPairs) const
+{
+	USkeletalMeshComponent* BodyMesh = GetMesh();
+	if (!IsValid(BodyMesh) || SocketPairs.IsEmpty()) return nullptr;
+
+	const auto HasSockets = [SocketPairs](const USkeletalMeshComponent& CandidateMesh)
+	{
+		for (const FLMTraceSocketPair& Pair : SocketPairs)
+		{
+			if (Pair.StartSocket == Pair.EndSocket || !CandidateMesh.DoesSocketExist(Pair.StartSocket) || !CandidateMesh.DoesSocketExist(Pair.EndSocket))
+				return false;
+		}
+		return true;
+	};
+	if (HasSockets(*BodyMesh)) return BodyMesh;
+
+	for (USkeletalMeshComponent* Follower : TInlineComponentArray<USkeletalMeshComponent*>(this))
+	{
+		if (IsValid(Follower) && Follower->LeaderPoseComponent.Get() == BodyMesh && HasSockets(*Follower))
+			return Follower;
+	}
+	return nullptr;
+}
+
+// 기존 워핑 컴포넌트에 목표를 즉시 등록하고 이후의 루트 모션 갱신을 구독한다.
+bool ALMBaseCharacter::FollowWarpTarget(FName _TrackedWarpTargetName, AActor* _WarpAimActor, FVector _WarpContactOffset)
+{
+	UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>();
+	if (!Warping || _TrackedWarpTargetName.IsNone() || !IsValid(_WarpAimActor) || _WarpAimActor->IsActorBeingDestroyed() || _WarpContactOffset.ContainsNaN())
+		return false;
+
+	// 이전 이름의 목표는 마지막 위치에 남아 진행 중인 다른 워프도 계속 사용할 수 있다.
+	TrackedWarpTargetName = _TrackedWarpTargetName;
+	WarpAimActor = _WarpAimActor;
+	WarpContactOffset = _WarpContactOffset;
+	Warping->OnPreUpdate.AddUniqueDynamic(this, &ThisClass::RefreshWarpTarget);
+	RefreshWarpTarget(Warping);
+	return true;
+}
+
+// 대상의 중심에서 수평 조준 회전으로 돌린 접촉 오프셋을 빼서 발 기준 목표를 구한다.
+void ALMBaseCharacter::RefreshWarpTarget(UMotionWarpingComponent* Warping)
+{
+	if (TrackedWarpTargetName.IsNone()) return;
+	const AActor* AimActor = WarpAimActor.Get();
+	if (!IsValid(AimActor) || AimActor->IsActorBeingDestroyed())
+	{
+		// 사라진 대상을 향해 이동하지 않게 엔진에서 목표도 제거한다.
+		Warping->RemoveWarpTarget(TrackedWarpTargetName);
+		TrackedWarpTargetName = NAME_None;
+		WarpAimActor.Reset();
+		Warping->OnPreUpdate.RemoveDynamic(this, &ThisClass::RefreshWarpTarget);
+		return;
+	}
+
+	const FVector TargetLocation = AimActor->GetActorLocation();
+	const FVector LocalDirection = GetActorTransform().InverseTransformPosition(TargetLocation).GetSafeNormal2D();
+	const FRotator Facing(0.0, GetActorTransform().TransformRotation(LocalDirection.Rotation().Quaternion()).Rotator().Yaw, 0.0);
+	FMotionWarpingTarget UpdatedTarget(TrackedWarpTargetName, FTransform(Facing, TargetLocation - Facing.RotateVector(WarpContactOffset)));
+	if (const FMotionWarpingTarget* ExistingTarget = Warping->FindWarpTarget(TrackedWarpTargetName))
+	{
+		// 추적 좌표가 바뀌어도 워핑과 루트 모션의 일시정지는 유지한다.
+		UpdatedTarget.bWarpingPaused = ExistingTarget->bWarpingPaused;
+		UpdatedTarget.bRootMotionPaused = ExistingTarget->bRootMotionPaused;
+	}
+	Warping->AddOrUpdateWarpTarget(UpdatedTarget);
+}
+
+// 타격이나 발사가 확정된 순간 한 번 더 조준하고 월드에 등록된 마지막 목표를 유지한다.
+void ALMBaseCharacter::LockWarpTarget(FName TargetName)
+{
+	if (TargetName.IsNone() || TargetName != TrackedWarpTargetName) return;
+	if (UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>())
+	{
+		RefreshWarpTarget(Warping);
+		Warping->OnPreUpdate.RemoveDynamic(this, &ThisClass::RefreshWarpTarget);
+	}
+	TrackedWarpTargetName = NAME_None;
+	WarpAimActor.Reset();
+}
+
+// 회전 정책을 바꾸지 않고 현재 재생의 유효한 회전 워프에만 수평 회전을 맡긴다.
+void ALMBaseCharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
+{
+	const FAnimMontageInstance* Playing = bUseControllerRotationYaw ? GetRootMotionAnimMontageInstance() : nullptr;
+	if (Playing && Playing->IsActive() && Playing->IsPlaying() && !Playing->IsRootMotionDisabled())
+	{
+		if (const UMotionWarpingComponent* Warping = FindComponentByClass<UMotionWarpingComponent>())
+		{
+			for (const URootMotionModifier* Modifier : Warping->GetModifiers())
+			{
+				const URootMotionModifier_Warp* Warp = Cast<URootMotionModifier_Warp>(Modifier);
+				if (!Warp || !Warp->bWarpRotation || Warp->GetState() != ERootMotionModifierState::Active || Warp->GetAnimation() != Playing->Montage)
+					continue;
+
+				// 종료·섹션 이동 뒤 컴포넌트에 잠시 남은 modifier는 현재 입력을 막지 않는다.
+				const FMotionWarpingTarget* Target = Warping->FindWarpTarget(Warp->WarpTargetName);
+				if (Target && !Target->bWarpingPaused && !Target->bRootMotionPaused && FMath::IsWithin(Playing->GetPosition(), Warp->StartTime, Warp->EndTime))
+				{
+					NewControlRotation.Yaw = GetActorRotation().Yaw;
+					break;
+				}
+			}
+		}
+	}
+	Super::FaceRotation(NewControlRotation, DeltaTime);
+}
+
+// 실제 소켓 쌍의 접촉점을 샘플링하고 워프 종료 시점의 캡슐 발 좌표계로 변환한다.
+bool ALMBaseCharacter::TryCalculateMotionWarpingOffset(const UAnimMontage* Montage, const USkeletalMeshComponent* SocketMesh, FName StartSocket, FName EndSocket, float WarpEndTime, float ContactTime, float ContactFraction, FVector& OutOffset) const
+{
+	OutOffset = FVector::ZeroVector;
+	const USkeletalMeshComponent* BodyMesh = GetMesh();
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (!IsValid(Montage) || !IsValid(BodyMesh) || !IsValid(Capsule) || !IsValid(SocketMesh) || SocketMesh->GetOwner() != this)
+	{
+		return false;
+	}
+
+	// 포즈를 평가하기 전에 워프와 접촉 시각, 소켓 사이 비율을 확인한다.
+	if (!FMath::IsFinite(ContactTime) || !(0.0f <= WarpEndTime && WarpEndTime <= ContactTime && ContactTime <= Montage->GetPlayLength())
+		|| !FMath::IsWithinInclusive(ContactFraction, 0.0f, 1.0f) || Montage->SlotAnimTracks.IsEmpty())
+	{
+		return false;
+	}
+
+	const FTransform& BodyWorld = BodyMesh->GetComponentTransform();
+	const auto HasPositiveUniformScale = [](const FVector& MeshScale)
+	{
+		return MeshScale.GetMin() > 0.0 && MeshScale.IsUniform();
+	};
+
+	// 고정 상대 변환과 양수 균일 스케일에서 소켓의 좌표 합성을 재현한다.
+	if (BodyMesh->IsUsingAbsoluteLocation() || BodyMesh->IsUsingAbsoluteRotation() || !HasPositiveUniformScale(BodyWorld.GetScale3D()))
+	{
+		return false;
+	}
+
+	const bool bUsesBodyMesh = SocketMesh == BodyMesh;
+	if (!bUsesBodyMesh && (SocketMesh->LeaderPoseComponent.Get() != BodyMesh || SocketMesh->GetAttachParent() != BodyMesh
+		|| !SocketMesh->GetAttachSocketName().IsNone() || SocketMesh->IsUsingAbsoluteLocation() || SocketMesh->IsUsingAbsoluteRotation()
+		|| !HasPositiveUniformScale(SocketMesh->GetComponentTransform().GetScale3D())))
+	{
+		return false;
+	}
+
+	// 엔진이 평가하는 몽타주 첫 슬롯에서 본체 스켈레톤의 접촉 포즈를 확인한다.
+	const UAnimInstance* BodyAnim = BodyMesh->GetAnimInstance();
+	const USkeletalMesh* BodyAsset = BodyMesh->GetSkeletalMeshAsset();
+	const USkeleton* MontageSkeleton = Montage->GetSkeleton();
+	const FAnimSegment* ContactSegment = Montage->SlotAnimTracks[0].AnimTrack.GetSegmentAtTime(ContactTime);
+	const UAnimSequenceBase* ContactAnimation = ContactSegment && ContactSegment->IsValid() ? ContactSegment->GetAnimReference().Get() : nullptr;
+	if (!IsValid(BodyAnim) || !IsValid(BodyAsset) || !IsValid(MontageSkeleton) || BodyAsset->GetSkeleton() != MontageSkeleton
+		|| !IsValid(ContactAnimation) || ContactAnimation->IsValidAdditive())
+	{
+		return false;
+	}
+
+	const FBoneContainer& RequiredBones = BodyAnim->GetRequiredBones();
+	if (!RequiredBones.IsValid()) return false;
+
+	// 소켓의 로컬 변환은 실제 판정 메시에서 읽고 본 인덱스는 본체의 평가 포즈에 맞춘다.
+	const auto ResolveSocketBone = [SocketMesh, bUsesBodyMesh, &RequiredBones](FName SocketName, FTransform& SocketLocalTransform)
+	{
+		int32 MeshBoneIndex = INDEX_NONE;
+		if (!SocketMesh->GetSocketInfoByName(SocketName, SocketLocalTransform, MeshBoneIndex))
+		{
+			return FCompactPoseBoneIndex(INDEX_NONE);
+		}
+
+		if (!bUsesBodyMesh)
+		{
+			const TArray<int32>& LeaderBoneMap = SocketMesh->GetLeaderBoneMap();
+			if (!LeaderBoneMap.IsValidIndex(MeshBoneIndex))
+			{
+				return FCompactPoseBoneIndex(INDEX_NONE);
+			}
+			MeshBoneIndex = LeaderBoneMap[MeshBoneIndex];
+		}
+
+		return RequiredBones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
+	};
+
+	FTransform StartSocketLocal = FTransform::Identity;
+	FTransform EndSocketLocal = FTransform::Identity;
+	const FCompactPoseBoneIndex StartBone = ResolveSocketBone(StartSocket, StartSocketLocal);
+	const FCompactPoseBoneIndex EndBone = ResolveSocketBone(EndSocket, EndSocketLocal);
+	if (StartBone == INDEX_NONE || EndBone == INDEX_NONE)
+	{
+		return false;
+	}
+
+	// 루트가 추출된 같은 접촉 포즈에서 두 소켓을 평가해 소켓 사이의 접촉점을 구한다.
+	FMemMark PoseMemory(FMemStack::Get());
+	FCSPose<FCompactPose> ContactPose;
+	UMotionWarpingUtilities::ExtractComponentSpacePose(Montage, RequiredBones, ContactTime, true, ContactPose);
+	const FVector StartPoint = ContactPose.GetComponentSpaceTransform(StartBone).TransformPosition(StartSocketLocal.GetTranslation());
+	const FVector EndPoint = ContactPose.GetComponentSpaceTransform(EndBone).TransformPosition(EndSocketLocal.GetTranslation());
+
+	// 실제 월드 크기를 유지한 발 좌표계에 워프 종료 이후 재생되는 루트 이동을 합성한다.
+	const FVector FeetLocation = GetActorLocation() - GetActorUpVector() * Capsule->GetScaledCapsuleHalfHeight();
+	const FTransform BodyFromFeet = BodyWorld.GetRelativeTransform(FTransform(GetActorQuat(), FeetLocation));
+	const FTransform SocketMeshFromBody = bUsesBodyMesh ? FTransform::Identity : SocketMesh->GetRelativeTransform();
+	const FTransform RemainingRootMotion = ContactTime == WarpEndTime ? FTransform::Identity : Montage->ExtractRootMotionFromTrackRange(WarpEndTime, ContactTime, FAnimExtractContext());
+	const FTransform SocketMeshFromWarpFeet = SocketMeshFromBody * RemainingRootMotion * BodyFromFeet;
+	const FVector ContactOffset = SocketMeshFromWarpFeet.TransformPosition(FMath::Lerp(StartPoint, EndPoint, ContactFraction));
+	if (ContactOffset.ContainsNaN()) return false;
+
+	OutOffset = ContactOffset;
+	return true;
 }

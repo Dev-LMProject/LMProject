@@ -28,6 +28,10 @@ public:
 	/** 이 타격 구간만 다른 공격 데이터를 사용할 때 지정한다. 비워 두면 공격 GA의 기본 데이터를 사용한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Attack")
 	TObjectPtr<ULMAttackData> AttackDataOverride;
+
+	// 이 배치의 타격창보다 이펙트를 몇 몽타주 프레임 앞서 재생할지 지정한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LM|Attack", meta = (ClampMin = "1", ClampMax = "12"))
+	int32 EffectLeadFrames = 8;
 	
 private:
 	/** 몽타주와 이번 재생의 식별 정보를 GameplayEvent에 담아 전달한다. */

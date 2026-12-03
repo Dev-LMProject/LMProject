@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "LMCharacter/LMBaseCharacter.h"
+#include "Engine/TimerHandle.h"
 #include "LMPlayerCharacter.generated.h"
 
 class ULMScanComponent;
@@ -11,6 +12,12 @@ class UInputAction;
 class UAnimInstance;
 class UAnimMontage;
 class UMotionWarpingComponent;
+class ALMFieldMonsterCharacter;
+class ULMCombatAttributeSet;
+class UGameplayAbility;
+
+// 지정 엘리트의 유효피해와 HP 보호를 마친 다음 틱에 각성 연출을 요청한다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLMOnAwakeningStarted);
 
 struct FAnimMontageInstance;
 class ULMInteractorComponent;
@@ -54,6 +61,30 @@ class LUMIA_API ALMPlayerCharacter : public ALMBaseCharacter
     GENERATED_BODY()
 
 public:
+    // 현재 엘리트 전투 한 번의 각성을 감지하며 같은 요청은 상태를 초기화하지 않는다.
+    UFUNCTION(BlueprintCallable, Category = "LM|Awakening")
+    bool WatchAwakening(ALMFieldMonsterCharacter* _AwakeningMob);
+
+    // 감지와 예약 알림을 취소하고 각성 중의 추가 피해 보호를 해제한다.
+    UFUNCTION(BlueprintCallable, Category = "LM|Awakening")
+    void StopAwakeningWatch();
+
+    // 실제 피해가 확정된 공격 중 지정 엘리트에 대한 유효타만 센다.
+    void RecordAwakeningHit(ALMBaseCharacter* Enemy);
+
+    // 지정 엘리트의 공격을 실제로 패링한 결과만 센다.
+    void RecordAwakeningParry(ALMBaseCharacter* Enemy);
+
+    // HP가 확정된 다음 틱에 구역 BP가 연출을 시작하도록 알린다.
+    UPROPERTY(BlueprintAssignable, Category = "LM|Awakening")
+    FLMOnAwakeningStarted OnAwakeningStarted;
+
+    // 지정 엘리트의 유효피해만 각성 조건으로 사용하고 치명 피해를 먼저 막는다.
+    virtual float ChangeIncomingDamage(const FGameplayEffectSpec& DamageSpec, float RequestedDamage, float OldHealth, float MaximumHealth, bool& bAllowCritical) override;
+
+    // 실제 감소가 없는 보호도 포함해 피해 계산 이후 각성 알림을 한 번 예약한다.
+    virtual void FinishCombatDamage() override;
+
     /** 
      * 캡슐·이동 기본값·카메라 컴포넌트를 구성한다. 
      * 기본 이동 컴포넌트를 평타 접근을 지원하는 클래스로 구성한다.
@@ -66,8 +97,11 @@ public:
         return MovementPolicy.AllowLook;
     }
     
-    /** 점프 요청을 검사하고 허용된 카메라 줌을 갱신한다. */
+    // 점프와 카메라 줌을 갱신하고 연속 하강 시간과 월드 높이를 검사한다.
     virtual void Tick(float DeltaSeconds) override;
+
+    // 맵의 Kill Z를 통과한 플레이어도 기존 사망 연출과 부활을 거치게 한다.
+    virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 
     /** 기본 이동 정책을 저장하고 현재 GAS 상태의 제한을 함께 반영한다. */
     UFUNCTION(BlueprintCallable, Category = "LM|Movement")
@@ -174,6 +208,21 @@ public:
     /** 입력 취소 시 유예없이 이동 · 달리기 · 피벗을 정리한다. */
     void CancelMoveInput();
 protected:
+    // 공격이 패링되면 무기 판정을 닫고 피해 없이 피격 모션만 재생한다.
+    virtual void ReceiveParryReaction(ALMBaseCharacter* Parrier) override;
+
+    // 패링당한 공격에 사용할 피격 몽타주다.
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Damage")
+    TObjectPtr<UAnimMontage> ParriedHitMontage;
+
+    // 기존 AbilitySet에서 부여한 피격 능력을 실제 피해 때만 실행한다.
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Damage")
+    TSubclassOf<UGameplayAbility> HitReactAbility;
+
+    // 공격 취소가 끝난 다음 틱에 BP가 사망 모션과 재도전 연출을 시작한다.
+    UFUNCTION(BlueprintImplementableEvent, Category = "LM|Damage")
+    void OnPlayerDeathStarted();
+
     /** BP 설정을 검증하고 초기 이동 속도와 카메라 거리를 반영한다. */
     virtual void BeginPlay() override;
 
@@ -217,6 +266,47 @@ protected:
     virtual bool ExecutePreparedJump();
 
 private:
+    // 추락한 플레이어의 체력을 소진하고 치명 피해와 같은 사망 처리를 시작한다.
+    void StartFallDeath();
+
+    // 착지 없이 연속으로 하강할 수 있는 시간(초).
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Movement|Fall", meta = (ClampMin = "0.1", Units = "s"))
+    float MaxFallSeconds = 3.0f;
+
+    // 플레이어 캡슐 중심이 이 월드 Z 좌표(cm) 이하로 내려가면 사망한다.
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Movement|Fall", meta = (Units = "cm"))
+    float FallDeathZ = -3000.0f;
+
+    double FallSeconds = 0.0;
+
+    // 확정된 피해만 받아 치명 피해를 일반 피격보다 먼저 처리한다.
+    void HandlePlayerDamage(float ActualDamage, bool bHealthDepleted);
+
+    // 피해 계산과 능력 목록 잠금이 끝난 뒤 기존 행동을 취소하고 반응을 재생한다.
+    void SendDamageReaction();
+
+    // 이전 몸체의 구독과 소유한 사망 태그만 제거해 새 몸체에 남기지 않는다.
+    void ClearDamageReaction();
+
+    TWeakObjectPtr<ULMCombatAttributeSet> DamageAttributes;
+    FDelegateHandle PlayerDamageHandle;
+    FTimerHandle DamageReactionTimer;
+    bool bPlayerDeathStarted = false;
+
+    // 유효한 감지 소유자가 남아 있을 때 예약된 각성 알림을 한 번 전달한다.
+    void SendAwakeningStarted();
+
+    // 세 시작 조건이 같은 보호·예약 상태를 한 번만 확정하도록 모은다.
+    void StartAwakening();
+
+    TWeakObjectPtr<ALMFieldMonsterCharacter> AwakeningMob;
+    FTimerHandle AwakeningTimer;
+    int32 AwakeningHitCount = 0;
+    int32 AwakeningParryCount = 0;
+    bool bWatchingAwakening = false;
+    bool bAwakeningStarted = false;
+    bool bAwakeningPending = false;
+
     /** 입력 크기를 제한하고 카메라의 수평 축으로 이동을 요청한다. */
     void Move(const FInputActionValue& Value);
 

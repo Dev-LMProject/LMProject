@@ -1,7 +1,10 @@
 #include "LMComponent/LMInteractionComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include "LMComponent/LMInteractorComponent.h"
+#include "LMPlayer/LMPlayerController.h"
+#include "LMUI/LMLoreData.h"
 //scope 종료 시 가드를 자동 복원
 #include "Templates/UnrealTemplate.h"
 
@@ -11,6 +14,9 @@ ULMInteractionComponent::ULMInteractionComponent()
     PrimaryComponentTick.bStartWithTickEnabled = false;
     InteractionId = FGuid::NewGuid();
     bIsBusy = false;
+    
+    // 개별 이름을 지정하기 전에도 목록에 읽을 수 있는 문구를 표시한다.
+    InteractionName = NSLOCTEXT("LMInteraction", "DefaultInteractionName", "상호작용");
 }
 
 void ULMInteractionComponent::BeginPlay()
@@ -196,9 +202,14 @@ void ULMInteractionComponent::ClearDetection()
     }
 }
 
+// 소유한 로어 창과 감지 연결을 정리한 뒤 컴포넌트를 종료한다.
 void ULMInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     bIsEndingPlay = true;
+	// 대상이 사라져도 이 대상이 연 화면과 일시정지는 남기지 않는다.
+	if (ALMPlayerController* ClosingController = LoreController.Get())
+		ClosingController->CloseLoreFor(this);
+	LoreController.Reset();
     ClearDetection();
     Super::EndPlay(EndPlayReason);
 }
@@ -206,6 +217,13 @@ void ULMInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 bool ULMInteractionComponent::MatchesInteractionTags(const FGameplayTagContainer& ActionTags) const
 {
     return ActionTags.IsValid() && HasTagContainer.HasAny(ActionTags);
+}
+
+// 장치의 표시 설정을 읽어 스캔 색상과 상호작용 가능 상태를 독립적으로 유지한다.
+bool ULMInteractionComponent::IsPromptHidden() const
+{
+    static const FName HidePromptTag(TEXT("LM.HideInteractionPrompt"));
+    return ComponentHasTag(HidePromptTag);
 }
 
 void ULMInteractionComponent::SetInteractionTags(FGameplayTagContainer InTags)
@@ -236,7 +254,9 @@ FLMInteractionResult ULMInteractionComponent::EvaluateInteraction(AActor* Reques
         R.Failure = EInteractionFailure::InvalidActionTags;
         return R;
     }
-    if (!TargetActor->GetClass()->ImplementsInterface(ULMInteractable::StaticClass()))
+    const bool bHasInterface = TargetActor->GetClass()->ImplementsInterface(ULMInteractable::StaticClass());
+    // 로어가 지정된 대상은 별도 액터 인터페이스 없이도 기존 감지와 태그를 사용할 수 있다.
+    if (!bHasInterface && !IsValid(LoreData))
     {
         R.Failure = EInteractionFailure::NotHasInterface;
         return R;
@@ -248,7 +268,7 @@ FLMInteractionResult ULMInteractionComponent::EvaluateInteraction(AActor* Reques
     }
 
     // 액터 BP는 여기서 상태만 읽으며, 새로운 요청이나 상태 변경을 실행하지 않는다.
-    const bool bReserved = Execute_IsInteractionBusy(TargetActor);
+    const bool bReserved = bHasInterface && Execute_IsInteractionBusy(TargetActor);
     if (!IsValid(this) || bIsEndingPlay || IsBeingDestroyed() || GetOwner() != TargetActor || !IsValid(TargetActor) || !IsValid(RequestActor) || TargetActor->IsActorBeingDestroyed() || RequestActor->IsActorBeingDestroyed())
     {
         R.Failure = EInteractionFailure::CantAccessActor;
@@ -271,7 +291,7 @@ FLMInteractionResult ULMInteractionComponent::EvaluateInteraction(AActor* Reques
     return R;
 }
 
-//대상에게 인터렉션 요청->대상이 요청자와 인터렉션가능한지 확인->가능한경우 인터페이스로 구현된 interact 실행
+// 사전 요청을 처리한 뒤 로어 창 또는 기존 인터페이스 상호작용을 실행한다.
 FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* RequestActor, FGameplayTagContainer& ActionTags)
 {
     FLMInteractionResult R = EvaluateInteraction(RequestActor, ActionTags);
@@ -281,9 +301,10 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
     }
 	AActor* TargetActor = GetOwner();
     
-    //Execute_HandleInteractionRequest시 BP가 실행하는 다른 로직에서 같은 액터의 RequestInteraction()을 다시 호출하는것을 막기 위해 임시로 TRUE로 표시
+	// BP 사전 처리나 로어 화면 생성 중 같은 액터의 중복 요청을 막는다.
     TGuardValue<bool> DispatchGuard(bIsDispatchingRequest, true);
-    const ELMInteractionRequestHandling Handling = Execute_HandleInteractionRequest(TargetActor, RequestActor);
+    const bool bHasInterface = TargetActor->GetClass()->ImplementsInterface(ULMInteractable::StaticClass());
+    const ELMInteractionRequestHandling Handling = bHasInterface ? Execute_HandleInteractionRequest(TargetActor, RequestActor) : ELMInteractionRequestHandling::PassThrough;
 
     if (!IsValid(this) || bIsEndingPlay || IsBeingDestroyed() || GetOwner() != TargetActor || !IsValid(TargetActor) || !IsValid(RequestActor) || TargetActor->IsActorBeingDestroyed() || RequestActor->IsActorBeingDestroyed())
     {
@@ -309,6 +330,51 @@ FLMInteractionResult ULMInteractionComponent::RequestInteraction(AActor* Request
     {
         return R;
     }
+
+	// 수집형 카드는 목록과 본문을 함께 열고 기존 기록 장치는 직접 읽기를 유지한다.
+	if (IsValid(LoreData))
+	{
+		APawn* RequestPawn = Cast<APawn>(RequestActor);
+		ALMPlayerController* OpeningController = IsValid(RequestPawn) ? Cast<ALMPlayerController>(RequestPawn->GetController()) : nullptr;
+		// 기존 맵의 Tags 재정의가 있어도 읽기 장치 BP의 기본 표식을 유지한다.
+		const AActor* LoreDefaults = TargetActor->GetClass()->GetDefaultObject<AActor>();
+		const bool bReadInPlace = TargetActor->ActorHasTag(TEXT("LM.LoreReader")) || (LoreDefaults && LoreDefaults->ActorHasTag(TEXT("LM.LoreReader")));
+		if (!bReadInPlace)
+		{
+			if (!IsValid(OpeningController) || !OpeningController->CollectLoreCard(LoreData))
+			{
+				R.bCanInteraction = false;
+				R.Failure = EInteractionFailure::ExecutionFailed;
+				return R;
+			}
+
+			// 화면 생성 콜백에서 대상이 제거됐으면 이미 성공한 열람만 남긴다.
+			if (!IsValid(this) || bIsEndingPlay || IsBeingDestroyed() || !IsValid(TargetActor) || TargetActor->IsActorBeingDestroyed())
+				return R;
+			// 획득 중 액터를 파괴하지 않아 요청자의 후속 처리에서 참조를 유지한다.
+			TargetActor->SetActorHiddenInGame(true);
+			TargetActor->SetActorEnableCollision(false);
+			if (IsValid(this) && !bIsEndingPlay && !IsBeingDestroyed())
+				SetInteractionTags({});
+			return R;
+		}
+		// 열기 도중 카드가 제거되어도 닫을 수 있게 하되, 기존 창의 참조는 유지한다.
+		const bool bAddedLoreLink = !LoreController.IsValid() && IsValid(OpeningController);
+		if (bAddedLoreLink)
+			LoreController = OpeningController;
+
+		if (!IsValid(OpeningController) || !OpeningController->OpenLoreWidget(this, LoreData))
+		{
+			// 실패한 요청이 새로 연결한 참조만 해제한다.
+			if (bAddedLoreLink)
+				LoreController.Reset();
+			R.bCanInteraction = false;
+			R.Failure = EInteractionFailure::ExecutionFailed;
+		}
+		else
+			OnLoreOpened.Broadcast();
+		return R;
+	}
 
     bIsBusy = true;
     const bool bStarted = Execute_Interact(TargetActor, RequestActor);

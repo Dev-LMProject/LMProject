@@ -9,11 +9,14 @@
 #include "LMInteractionComponent.generated.h"
 class UPrimitiveComponent;
 class ULMInteractorComponent;
+class ULMLoreData;
+class ALMPlayerController;
 struct FHitResult;
 
 struct FGameplayTag;
 
 DECLARE_MULTICAST_DELEGATE(FLMInteractionTagsChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLMOnLoreReadClosed);
 
 UENUM(BlueprintType)
 enum class EInteractionFailure:uint8 {
@@ -52,9 +55,18 @@ public:
 
     // 숨겨진 후보도 태그가 맞게 바뀌면 HUD가 다시 표시할 수 있게 알린다.
     FLMInteractionTagsChanged InteractionTagsChanged;
+    // 기존 기록 UI가 실제로 열렸을 때만 기록 획득 장치에 알린다.
+    FSimpleMulticastDelegate OnLoreOpened;
+
+    // 이 장치에서 연 기록을 플레이어가 닫고 조작권을 돌려받으면 알린다.
+    UPROPERTY(BlueprintAssignable, Category = "Interaction|Lore")
+    FLMOnLoreReadClosed OnLoreReadClosed;
 
     // 요청 태그가 비어 있지 않고 대상의 태그에 모두 포함되는지 반환한다.
     bool MatchesInteractionTags(const FGameplayTagContainer& ActionTags) const;
+
+    // 근접 UI에서 숨기고 상호작용 키로 직접 조작하는 장치인지 반환한다.
+    bool IsPromptHidden() const;
 
     // 대상이 가진 상호작용 태그의 복사본을 반환한다.
     UFUNCTION(BlueprintGetter, Category="Interaction|GameplayTags")
@@ -84,6 +96,18 @@ public:
 	// 스캔 시 이 대상의 강조 색상을 고르는 번호이며, 0이면 LMScanComponent의 기본 스캔 번호를 사용한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction|Scan", meta = (ClampMin = "0", ClampMax = "255"))
 	int32 ScanColorId = 0;
+
+	// 같은 장치의 단서로 함께 강조할 레벨 액터. 하위 액터까지 탐색하지 않는다.
+	UPROPERTY(EditInstanceOnly, Category = "Interaction|Scan")
+	TObjectPtr<AActor> ScanClueActor;
+	
+	// 플레이어가 가까이 갔을 때 상호작용 목록에 표시할 이름이다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|UI")
+	FText InteractionName;
+
+	// 지정하면 기존 상호작용 요청으로 이 로어의 대화 창을 연다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Lore")
+	TObjectPtr<ULMLoreData> LoreData = nullptr;
 
     // 연결된 유효한 감지 콜리전을 반환한다.
     UPrimitiveComponent* GetDetectionCollision() const;
@@ -116,6 +140,9 @@ private:
 
     // 싱글 플레이 대상이므로 현재 감지한 플레이어 하나만 기록한다.
     TWeakObjectPtr<ULMInteractorComponent> DetectedInteractor;
+
+	// 대상이 종료될 때 자신이 연 로어 창만 닫도록 컨트롤러를 기억한다.
+	TWeakObjectPtr<ALMPlayerController> LoreController;
 
     // 감지 콜리전의 겹침이 시작되면 플레이어 감지를 갱신한다.
     UFUNCTION()

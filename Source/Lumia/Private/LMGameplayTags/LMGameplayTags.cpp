@@ -2,11 +2,27 @@
 
 namespace LMGameplayTags
 {
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Combat, "LM.State.Combat", "하나 이상의 진행 중 전투에 참여 중");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Parry, "GameplayCue.LM.Combat.Parry", "실제 패링 성공의 카메라와 소리");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Attack, "GameplayCue.LM.Combat.Attack", "타격별 선행 공격 이펙트");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_AttackSound, "GameplayCue.LM.Combat.AttackSound", "타격 시작 시 공격음");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Combat_Death, "GameplayCue.LM.Combat.Death", "실제 몬스터 사망의 단발 폭발");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cue_Scan, "GameplayCue.LM.Scan", "스캔 시작음");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_Critical, "LM.Damage.Critical", "이번 타격의 치명타 판정");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Press, "LM.QTE.Interaction.Press", "한 번 누르기 판정");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Mash, "LM.QTE.Interaction.Mash", "서로 다른 누름 횟수 판정");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Drag, "LM.QTE.Interaction.Drag", "지정 영역의 포인터 드래그 판정");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(QTE_Interaction_Rhythm, "LM.QTE.Interaction.Rhythm", "원이 겹치는 박자의 키 입력 판정");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_SceneHit, "LM.Damage.SceneHit", "허용된 연출의 생존 타격");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_SceneFinish, "LM.Damage.SceneFinish", "허용된 연출의 결정타");
+
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Attack, "LM.InputTag.Attack", "공격 입력");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Special, "LM.InputTag.Special", "특수 스킬 입력");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Scan, "LM.InputTag.Scan", "스캔 입력");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Interact, "LM.InputTag.Interact", "선택한 대상의 상호작용 요청");
-
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Dash, "LM.InputTag.Dash", "대시 및 회피 입력");
+	
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Input_Blocked, "LM.State.Input.Blocked", "능력 입력 차단");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Movement_External, "LM.State.Movement.External", "능력이나 루트 모션이 이동을 담당하는 상태");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Movement_Blocked, "LM.State.Movement.Blocked", "일반 이동 차단");
@@ -57,4 +73,6 @@ namespace LMGameplayTags
 	
 	// 검을 획득한 플레이어가 보유하는 태그를 등록한다.
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Unlock_Weapon_Sword, "LM.Unlock.Weapon.Sword", "검 보유");
+	// 특수기 해금 보상에서 지급할 태그를 등록한다.
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Unlock_Attack_Special, "LM.Unlock.Attack.Special", "특수기 해금");
 }

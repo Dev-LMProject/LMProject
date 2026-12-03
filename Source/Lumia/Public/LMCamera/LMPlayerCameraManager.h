@@ -10,6 +10,12 @@ class ULevelSequence;
 class ULevelSequencePlayer;
 class ULMPostProcessCameraModifier;
 
+// HUD가 카메라 연출의 첫 프레임 전에 숨겨지도록 재생 시작을 알린다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLMSequenceStartedDelegate, ULevelSequence*, Sequence);
+
+// 자연 종료와 중단을 구분하여 방 진행이 잘못 완료되지 않게 한다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLMSequenceEndedDelegate, ULevelSequence*, Sequence, bool, bFinished);
+
 /** 로컬 플레이어의 카메라 연출과 기본 시점 복귀를 관리한다. */
 UCLASS()
 class LUMIA_API ALMPlayerCameraManager : public APlayerCameraManager
@@ -17,6 +23,7 @@ class LUMIA_API ALMPlayerCameraManager : public APlayerCameraManager
 	GENERATED_BODY()
 
 public:
+	// 기존 카메라 보정 기능을 등록한다.
 	ALMPlayerCameraManager();
 
 	ULMPostProcessCameraModifier* GetPostProcessModifier() const;
@@ -24,6 +31,21 @@ public:
 	/** 기존 연출을 교체한다. Sequence와 ShakeClass 중 사용할 애셋만 전달한다. */
 	UFUNCTION(BlueprintCallable, Category = "LM|Camera")
 	bool PlayCameraEffect(ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale = 1.0f);
+
+	// 장면 역할에 실제 액터를 연결한 뒤 첫 프레임부터 재생한다.
+	UFUNCTION(BlueprintCallable, Category = "LM|Camera")
+	bool PlayBoundSequence(ULevelSequence* Sequence, const TMap<FName, AActor*>& Bindings);
+
+	// QTE 시작을 보낸 실제 재생기를 비교하고 일시정지할 때 사용한다.
+	UFUNCTION(BlueprintPure, Category = "LM|Camera")
+	ULevelSequencePlayer* GetActiveSequencePlayer() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "LM|Camera")
+	FLMSequenceStartedDelegate OnSequenceStarted;
+
+	UPROPERTY(BlueprintAssignable, Category = "LM|Camera")
+	FLMSequenceEndedDelegate OnSequenceEnded;
+
 
 	/** 이 매니저가 재생한 연출을 중단하고 기본 시점으로 복귀한다. */
 	UFUNCTION(BlueprintCallable, Category = "LM|Camera")
@@ -36,6 +58,12 @@ public:
 	/** 이 매니저의 시퀀스 연출이 아직 정리되지 않았는지 반환한다. */
 	bool IsSequenceCameraActive() const;
 
+	// 현재 플레이 카메라에 패링 대상의 줌과 작은 방향 보정을 잠깐 더한다.
+	void StartParryView(AActor* Target, float _ParryZoom, float _ParryViewSeconds, float _ParryAimAngle);
+
+	// 기본 줌·락온 값을 건드리지 않고 패링이 더한 보정만 제거한다.
+	void StopParryView();
+
 	/** 단독 재생한 카메라 흔들림의 자연 종료를 처리한다. */
 	virtual void UpdateCamera(float DeltaTime) override;
 	
@@ -43,10 +71,35 @@ public:
 	virtual void ProcessViewRotation(float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot) override;
 
 protected:
+	// 매번 계산된 기본 시점에 연출을 더하므로 이동 후에도 현재 정상 시점으로 돌아온다.
+	virtual void ApplyCameraModifiers(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 	/** 월드 종료 시 런타임 재생기와 종료 알림을 정리한다. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	TWeakObjectPtr<AActor> ParryViewTarget;
+	double ParryViewStartTime = 0.0;
+	float ParryZoom = 0.0f;
+	float ParryViewSeconds = 0.30f;
+	float ParryAimAngle = 0.0f;
+	// 기존 카메라 효과와 액터 바인딩 연출의 공통 생성 경로다.
+	bool StartCameraEffect(ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale, const TMap<FName, AActor*>& Bindings);
+
+	// 자연 종료일 때만 성공 완료 알림을 보낸다.
+	UFUNCTION()
+	void HandleSequenceFinished();
+
+	// 외부 Stop은 완료와 구분하여 취소로 정리한다.
+	UFUNCTION()
+	void HandleSequenceStopped();
+
+	// 재생기와 카메라를 정리한 뒤 종료 사실을 알린다.
+	void FinishSequence(bool bFinished, bool bNotify = true);
+
+	bool bStartingSequence = false;
+	bool bFinishingSequence = false;
+	bool bEndingCamera = false;
+
 	/** 현재 시퀀스 연출을 위해 생성한 임시 액터. 종료 후 제거한다. */
 	UPROPERTY(Transient)
 	TObjectPtr<ALevelSequenceActor> ActiveSequenceActor;

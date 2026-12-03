@@ -13,9 +13,14 @@
 #include "TimerManager.h"
 #include "LMCamera/LMTargetQueryLibrary.h"
 #include "LMCharacter/LMPlayerCharacter.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "LMComponent/LMTargetComponent.h"
 #include "LMPlayer/LMPlayerController.h"
+#include "HAL/PlatformTime.h"
 
+// 기존 후처리 카메라 보정을 등록한다.
 ALMPlayerCameraManager::ALMPlayerCameraManager()
 {
 	DefaultModifiers.AddUnique(ULMPostProcessCameraModifier::StaticClass());
@@ -33,9 +38,37 @@ ULMPostProcessCameraModifier* ALMPlayerCameraManager::GetPostProcessModifier() c
 	return nullptr;
 }
 
-bool ALMPlayerCameraManager::PlayCameraEffect(
-	ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale)
+// 기존 호출부는 바인딩을 지정하지 않은 같은 생성 경로를 사용한다.
+bool ALMPlayerCameraManager::PlayCameraEffect(ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale)
 {
+	return StartCameraEffect(Sequence, ShakeClass, ShakeScale, TMap<FName, AActor*>());
+}
+
+// 실제 주인공·적·방 액터를 시퀀스 역할에 배치한다.
+bool ALMPlayerCameraManager::PlayBoundSequence(ULevelSequence* Sequence, const TMap<FName, AActor*>& Bindings)
+{
+	if (!IsValid(Sequence)) return false;
+	return StartCameraEffect(Sequence, nullptr, 1.0f, Bindings);
+}
+
+// 호출자가 다른 장면의 재생기를 실수로 재개하지 않게 참조를 제공한다.
+ULevelSequencePlayer* ALMPlayerCameraManager::GetActiveSequencePlayer() const
+{
+	return ActiveSequencePlayer;
+}
+
+// 이전 장면 교체·바인딩·재생 순서를 하나의 경로로 유지한다.
+bool ALMPlayerCameraManager::StartCameraEffect(ULevelSequence* Sequence, TSubclassOf<UCameraShakeBase> ShakeClass, float ShakeScale, const TMap<FName, AActor*>& Bindings)
+{
+	if (bStartingSequence || bFinishingSequence || bEndingCamera)
+		return false;
+	TGuardValue<bool> StartGuard(bStartingSequence, true);
+	for (const TPair<FName, AActor*>& Binding : Bindings)
+	{
+		if (Binding.Key.IsNone() || !IsValid(Binding.Value) || Binding.Value->GetWorld() != GetWorld())
+			return false;
+	}
+
 	if (!IsValid(PCOwner) || !PCOwner->IsLocalController() || (!Sequence && !ShakeClass))
 	{
 		return false;
@@ -65,11 +98,19 @@ bool ALMPlayerCameraManager::PlayCameraEffect(
 		}
 	}
 
+	// 회피의 시간 배율과 타격 진동이 새 시네마틱의 첫 프레임에 남지 않게 한다.
+	if (Sequence)
+	{
+		if (ALMPlayerController* CombatController = Cast<ALMPlayerController>(PCOwner))
+			CombatController->ClearCombatFeedback();
+	}
 	StopCameraEffect();
 
 	if (Sequence)
 	{
 		FMovieSceneSequencePlaybackSettings Settings;
+		// 자연 종료의 내부 Stop이 취소 알림을 먼저 보내지 않도록 완료 후 직접 정리한다.
+		Settings.bPauseAtEnd = true;
 		Settings.FinishCompletionStateOverride = EMovieSceneCompletionModeOverride::ForceRestoreState;
 
 		ALevelSequenceActor* SequenceActor = nullptr;
@@ -77,14 +118,25 @@ bool ALMPlayerCameraManager::PlayCameraEffect(
 		ActiveSequenceActor = SequenceActor;
 		if (!IsValid(ActiveSequencePlayer))
 		{
-			RestoreGameplayView();
+			FinishSequence(false, false);
 			return false;
+		}
+
+		// 누락된 역할은 무대에 잘못된 액터를 남기는 대신 시작 실패로 돌려준다.
+		for (const TPair<FName, AActor*>& Binding : Bindings)
+		{
+			if (SequenceActor->FindNamedBindings(Binding.Key).IsEmpty())
+			{
+				FinishSequence(false, false);
+				return false;
+			}
+			SequenceActor->SetBindingByTag(Binding.Key, TArray<AActor*>{Binding.Value}, false);
 		}
 
 		// 시퀀스의 Camera Cut도 이 매니저의 로컬 플레이어에게 적용한다.
 		SequenceActor->SetOwner(PCOwner);
-		ActiveSequencePlayer->OnFinished.AddDynamic(this, &ThisClass::RestoreGameplayView);
-		ActiveSequencePlayer->OnStop.AddDynamic(this, &ThisClass::RestoreGameplayView);
+		ActiveSequencePlayer->OnFinished.AddDynamic(this, &ThisClass::HandleSequenceFinished);
+		ActiveSequencePlayer->OnStop.AddDynamic(this, &ThisClass::HandleSequenceStopped);
 	}
 
 	if (ShakeClass)
@@ -95,6 +147,9 @@ bool ALMPlayerCameraManager::PlayCameraEffect(
 	const bool bStarted = IsValid(ActiveSequencePlayer) || IsValid(ActiveCameraShake);
 	if (ActiveSequencePlayer)
 	{
+		// HUD가 첫 프레임 전에 숨겨지도록 알리고, 알림 중 연출이 중단되면 재생하지 않는다.
+		OnSequenceStarted.Broadcast(Sequence);
+		if (!IsValid(ActiveSequencePlayer)) return false;
 		ActiveSequencePlayer->Play();
 	}
 	return bStarted;
@@ -110,18 +165,62 @@ bool ALMPlayerCameraManager::IsSequenceCameraActive() const
 	return IsValid(ActiveSequencePlayer);
 }
 
+// 명시적인 복귀는 시퀀스 성공으로 처리하지 않는다.
 void ALMPlayerCameraManager::RestoreGameplayView()
 {
+	FinishSequence(false);
+}
+
+// 끝 프레임 도달을 취소와 구분한다.
+void ALMPlayerCameraManager::HandleSequenceFinished()
+{
+	FinishSequence(true);
+}
+
+// 외부 중단도 같은 정리 경로를 거친다.
+void ALMPlayerCameraManager::HandleSequenceStopped()
+{
+	FinishSequence(false);
+}
+
+// 참조와 입력 시점을 복원한 뒤 다음 장면의 시작을 허용한다.
+void ALMPlayerCameraManager::FinishSequence(bool bFinished, bool bNotify)
+{
+	if (bFinishingSequence) return;
+	bFinishingSequence = true;
 	ULevelSequencePlayer* SequencePlayer = ActiveSequencePlayer;
 	ALevelSequenceActor* SequenceActor = ActiveSequenceActor;
+	ULevelSequence* ClosedSequence = IsValid(SequenceActor) ? SequenceActor->GetSequence() : nullptr;
 	ActiveSequencePlayer = nullptr;
 	ActiveSequenceActor = nullptr;
 
 	if (IsValid(SequencePlayer))
 	{
 		// Stop의 종료 알림이 정리 함수를 다시 호출하지 않도록 먼저 해제한다.
-		SequencePlayer->OnFinished.RemoveDynamic(this, &ThisClass::RestoreGameplayView);
-		SequencePlayer->OnStop.RemoveDynamic(this, &ThisClass::RestoreGameplayView);
+		SequencePlayer->OnFinished.RemoveDynamic(this, &ThisClass::HandleSequenceFinished);
+		SequencePlayer->OnStop.RemoveDynamic(this, &ThisClass::HandleSequenceStopped);
+		// 처형으로 사망한 엘리트는 연출 전 자세로 되돌리지 않고 기존 시체 물리로 넘긴다.
+		if (IsValid(SequenceActor))
+		{
+			for (const FMovieSceneObjectBindingID& EliteBinding : SequenceActor->FindNamedBindings(TEXT("Elite")))
+			{
+				for (UObject* BoundObject : SequencePlayer->GetBoundObjects(EliteBinding))
+				{
+					ALMFieldMonsterCharacter* DeadMonster = Cast<ALMFieldMonsterCharacter>(BoundObject);
+					if (!IsValid(DeadMonster) || !DeadMonster->IsDead())
+						continue;
+					SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadMonster);
+					if (USceneComponent* DeadRoot = DeadMonster->GetRootComponent())
+						SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadRoot);
+					if (USkeletalMeshComponent* DeadMesh = DeadMonster->GetMesh())
+					{
+						if (UAnimInstance* DeadAnim = DeadMesh->GetAnimInstance())
+							SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadAnim);
+						SequencePlayer->PreAnimatedState.DiscardAndRemoveEntityTokensForObject(*DeadMesh);
+					}
+				}
+			}
+		}
 		if (SequencePlayer->IsPlaying() || SequencePlayer->IsPaused())
 		{
 			SequencePlayer->Stop();
@@ -145,6 +244,9 @@ void ALMPlayerCameraManager::RestoreGameplayView()
 		APawn* CurrentPawn = PCOwner->GetPawn();
 		PCOwner->SetViewTarget(IsValid(CurrentPawn) ? static_cast<AActor*>(CurrentPawn) : PCOwner.Get());
 	}
+	bFinishingSequence = false;
+	if (bNotify && IsValid(ClosedSequence))
+		OnSequenceEnded.Broadcast(ClosedSequence, bFinished);
 }
 
 void ALMPlayerCameraManager::UpdateCamera(float DeltaTime)
@@ -160,8 +262,59 @@ void ALMPlayerCameraManager::UpdateCamera(float DeltaTime)
 	}
 }
 
+// 휠 줌과 포커스 대상을 바꾸지 않고 최종 화면에만 짧은 강조를 더한다.
+void ALMPlayerCameraManager::StartParryView(AActor* Target, float _ParryZoom, float _ParryViewSeconds, float _ParryAimAngle)
+{
+	if (bEndingCamera || IsSequenceCameraActive() || !IsValid(Target) || !FMath::IsFinite(_ParryZoom) || !FMath::IsFinite(_ParryViewSeconds) || !FMath::IsFinite(_ParryAimAngle))
+		return;
+	ParryViewTarget = Target;
+	ParryViewStartTime = FPlatformTime::Seconds();
+	ParryZoom = FMath::Clamp(_ParryZoom, 0.0f, 12.0f);
+	ParryViewSeconds = FMath::Clamp(_ParryViewSeconds, 0.05f, 0.6f);
+	ParryAimAngle = FMath::Clamp(_ParryAimAngle, 0.0f, 12.0f);
+}
+
+// 저장한 과거 카메라 위치로 이동시키지 않고 추가 보정만 없앤다.
+void ALMPlayerCameraManager::StopParryView()
+{
+	ParryViewTarget.Reset();
+	ParryViewStartTime = 0.0;
+}
+
+// 실제 시간으로 줌을 되돌린 뒤 기존 카메라 셰이크와 후처리를 적용한다.
+void ALMPlayerCameraManager::ApplyCameraModifiers(float DeltaTime, FMinimalViewInfo& InOutPOV)
+{
+	if (ParryViewStartTime > 0.0)
+	{
+		const ALMBaseCharacter* Enemy = Cast<ALMBaseCharacter>(ParryViewTarget.Get());
+		const ALMBaseCharacter* Viewer = PCOwner ? Cast<ALMBaseCharacter>(PCOwner->GetPawn()) : nullptr;
+		const double Elapsed = FPlatformTime::Seconds() - ParryViewStartTime;
+		if (!IsValid(Enemy) || !Enemy->IsAliveForCombat() || !IsValid(Viewer) || !Viewer->IsAliveForCombat() || PCOwner->IsPaused() || PCOwner->GetViewTarget() != Viewer || IsSequenceCameraActive() || Elapsed >= ParryViewSeconds)
+			StopParryView();
+		else
+		{
+			const float InSeconds = FMath::Min(0.07f, ParryViewSeconds * 0.3f);
+			const float Phase = Elapsed < InSeconds ? static_cast<float>(Elapsed) / InSeconds : 1.0f - static_cast<float>(Elapsed - InSeconds) / (ParryViewSeconds - InSeconds);
+			const float Alpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(Phase, 0.0f, 1.0f));
+			InOutPOV.FOV = FMath::Clamp(InOutPOV.FOV - ParryZoom * Alpha, 5.0f, 170.0f);
+			const FVector Aim = ULMTargetQueryLibrary::GetFocusPoint(ParryViewTarget.Get()) - InOutPOV.Location;
+			if (!Aim.ContainsNaN() && !Aim.IsNearlyZero())
+			{
+				// 다른 적이 포커스여도 실제 패링 대상을 조금만 강조하며 플레이어 시점을 빼앗지 않는다.
+				const FRotator Turn = (Aim.Rotation() - InOutPOV.Rotation).GetNormalized();
+				InOutPOV.Rotation.Yaw += FMath::Clamp(Turn.Yaw, -static_cast<double>(ParryAimAngle), static_cast<double>(ParryAimAngle)) * Alpha;
+				InOutPOV.Rotation.Pitch += FMath::Clamp(Turn.Pitch, -static_cast<double>(ParryAimAngle), static_cast<double>(ParryAimAngle)) * Alpha;
+			}
+		}
+	}
+	Super::ApplyCameraModifiers(DeltaTime, InOutPOV);
+}
+
+// 종료 알림에서 새 연출이 만들어지지 않게 먼저 막는다.
 void ALMPlayerCameraManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	bEndingCamera = true;
+	StopParryView();
 	StopCameraEffect();
 	Super::EndPlay(EndPlayReason);
 	

@@ -3,6 +3,9 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "LMComponent/LMInteractorComponent.h"
+#include "LMCombat/LMDodgeAbility.h"
+#include "LMCombat/LMAttackAbility.h"
+#include "LMCombat/LMCombatAttributeSet.h"
 #include "EnhancedInputComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -24,6 +27,22 @@
 #include "LMPlayer/LMPlayerController.h"
 #include "LMGameplayTags/LMGameplayTags.h"
 #include "LMCharacter/LMPlayerMeleeMovementComponent.h"
+#include "LMCharacter/LMFieldMonsterCharacter.h"
+#include "GameplayEffect.h"
+#include "TimerManager.h"
+
+namespace
+{
+    // 점프 상승과 접지 시간을 제외하고 이번 하강이 이어진 시간만 더한다.
+    constexpr double CountFallSeconds(double PreviousSeconds, float DeltaSeconds, bool bFalling, double SpeedZ)
+    {
+        return bFalling && SpeedZ < 0.0 ? PreviousSeconds + DeltaSeconds : 0.0;
+    }
+
+    static_assert(CountFallSeconds(2.5, 0.5f, true, -1.0) == 3.0);
+    static_assert(CountFallSeconds(2.5, 0.5f, true, 1.0) == 0.0);
+    static_assert(CountFallSeconds(2.5, 0.5f, false, -1.0) == 0.0);
+}
 
 namespace LMPivot
 {
@@ -44,6 +63,10 @@ ALMPlayerCharacter::ALMPlayerCharacter(const FObjectInitializer& ObjectInitializ
 {
     // 모든 Enemy 계열과 공통 적대 관계를 사용한다.
     CombatTeam = ELMCombatTeam::Player;
+    StartHealth = 1000;
+    CriticalChance = 25;
+    CriticalStep = 10;
+    CriticalLimit = 9;
     
     PrimaryActorTick.bCanEverTick = true;
 
@@ -123,6 +146,7 @@ void ALMPlayerCharacter::BeginPlay()
 
     JumpBufferSeconds = FMath::Clamp(
         JumpBufferSeconds, 0.0f, 0.3f);
+    MaxFallSeconds = FMath::Max(MaxFallSeconds, 0.1f);
 
     PivotInputReleaseGrace = FMath::Clamp(PivotInputReleaseGrace, 0.0f, 0.2f);
     PivotBlendOutSeconds = FMath::Clamp(PivotBlendOutSeconds, 0.0f, 0.3f);
@@ -143,7 +167,7 @@ void ALMPlayerCharacter::BeginPlay()
     CameraBoom->TargetArmLength = TargetZoomDistance;
 }
 
-/** 피벗·점프 요청을 검사하고 카메라 줌을 갱신한다. */
+// 피벗·점프·카메라를 갱신하고 현재 플레이어의 추락을 판정한다.
 void ALMPlayerCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -151,6 +175,23 @@ void ALMPlayerCharacter::Tick(float DeltaSeconds)
     UpdatePivot();
     TryBufferedJump();
     UpdateCameraZoom(DeltaSeconds);
+
+    if (bPlayerDeathStarted || !GetController<APlayerController>())
+        return;
+
+    const UCharacterMovementComponent* Movement = GetCharacterMovement();
+    FallSeconds = CountFallSeconds(FallSeconds, DeltaSeconds, Movement->IsFalling(), Movement->Velocity.Z);
+    if (FallSeconds >= MaxFallSeconds || GetActorLocation().Z <= FallDeathZ)
+        StartFallDeath();
+}
+
+// Kill Z에서도 게임 모드가 부활을 마칠 때까지 플레이어의 몸체를 유지한다.
+void ALMPlayerCharacter::FellOutOfWorld(const UDamageType& DamageType)
+{
+    if (GetController<APlayerController>())
+        StartFallDeath();
+    else
+        Super::FellOutOfWorld(DamageType);
 }
 
 /** 입력 실행·해제·취소를 각각 연결하여 입력 상태가 남지 않게 한다. */
@@ -316,6 +357,13 @@ void ALMPlayerCharacter::RequestRecoveryCancel()
     if (ASC->HasMatchingGameplayTag(LMGameplayTags::State_Input_Blocked) || IsMovementBlockedByAbilities())
     {
         return;
+    }
+
+    // 눌러 둔 방향키도 대시 마무리에 들어간 첫 입력 프레임에 이동으로 이어진다.
+    if (HasMoveInput())
+    {
+        if (ULMDodgeAbility* const Dodge = Cast<ULMDodgeAbility>(ASC->GetAnimatingAbility()))
+            Dodge->FinishRecoveryOnInput();
     }
 
     if (!ASC->HasMatchingGameplayTag(LMGameplayTags::State_Action_Recovery))
@@ -629,6 +677,7 @@ void ALMPlayerCharacter::OnMovementModeChanged(
 
     if (Movement->IsFalling() && PreviousMode != MOVE_Falling)
     {
+        FallSeconds = 0.0;
         bCurrentFallFromJump = false;
 
         if (UsesFreeMovement())
@@ -658,6 +707,8 @@ void ALMPlayerCharacter::OnMovementModeChanged(
 /** 플레이어의 착지 애니메이션 정보를 기록한 뒤 Base의 공통 착지 처리를 호출한다. */
 void ALMPlayerCharacter::Landed(const FHitResult& Hit)
 {
+    // 같은 프레임에 다시 발판을 벗어나도 직전 추락 시간이 이어지지 않게 한다.
+    FallSeconds = 0.0;
     bFreeMovementAtLanding = UsesFreeMovement();
 
     // 부모의 착지 처리 전에 아래 방향 속도를 기록한다.
@@ -836,6 +887,8 @@ void ALMPlayerCharacter::Restart()
 /** 조종 해제 시 GAS 연결과 스캔·이동·점프 요청을 정리한다. */
 void ALMPlayerCharacter::UnPossessed()
 {
+    FallSeconds = 0.0;
+    ClearDamageReaction();
     DisconnectAbilitySystem();
 
     if (ScanComponent)
@@ -1178,6 +1231,8 @@ void ALMPlayerCharacter::CancelMoveInput()
 /** 캐릭터 종료 시 GAS 연결과 남아 있는 이동·점프 처리를 정리한다. */
 void ALMPlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    StopAwakeningWatch();
+    ClearDamageReaction();
     DisconnectAbilitySystem();
 
     BlendOutPivot(0.0f);
@@ -1204,6 +1259,17 @@ void ALMPlayerCharacter::OnAbilitySystemReady()
     Super::OnAbilitySystemReady();
 
     UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+    ULMCombatAttributeSet* PlayerStats = ASC ? const_cast<ULMCombatAttributeSet*>(ASC->GetSet<ULMCombatAttributeSet>()) : nullptr;
+    if (DamageAttributes.Get() != PlayerStats)
+    {
+        if (DamageAttributes.IsValid())
+            DamageAttributes->OnDamageApplied.Remove(PlayerDamageHandle);
+        PlayerDamageHandle.Reset();
+        DamageAttributes = PlayerStats;
+    }
+    if (PlayerStats && !PlayerDamageHandle.IsValid())
+        PlayerDamageHandle = PlayerStats->OnDamageApplied.AddUObject(this, &ThisClass::HandlePlayerDamage);
+
     ALMPlayerState* State = ASC ? Cast<ALMPlayerState>(ASC->GetOwnerActor()) : nullptr;
     if (State)
     {
@@ -1234,6 +1300,224 @@ void ALMPlayerCharacter::RefreshMovementPolicyFromAbilities()
         Resolved.FaceMovement = false;
     }
 
+    if (bPlayerDeathStarted)
+        Resolved.AllowLook = false;
+
     // 카메라 조작 허용 여부는 기본 정책의 AllowLook을 유지한다.
     ApplyResolvedMovementPolicy(Resolved);
+}
+
+// 적이 공격을 패링하면 공격을 중단하고 피격 몽타주만 재생한다.
+void ALMPlayerCharacter::ReceiveParryReaction(ALMBaseCharacter* Parrier)
+{
+    UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponent();
+    if (!PlayerASC || PlayerASC->GetAvatarActor() != this || !IsHostileTo(Parrier) || IsActorBeingDestroyed() || bPlayerDeathStarted || bAwakeningStarted)
+        return;
+
+    // 같은 공격이 다른 타격을 내지 않도록 피격 모션에 앞서 무기 판정을 닫는다.
+    if (const ULMAttackAbility* ParriedAttack = Cast<ULMAttackAbility>(PlayerASC->GetAnimatingAbility()))
+        PlayerASC->CancelAbilityHandle(ParriedAttack->GetCurrentAbilitySpecHandle());
+
+    if (ensureMsgf(IsValid(ParriedHitMontage.Get()), TEXT("%s: Assign ParriedHitMontage."), *GetName()))
+        PlayAnimMontage(ParriedHitMontage);
+}
+
+// 추락으로 소진한 체력을 반영한 뒤 기존 사망·부활 경로에 전달한다.
+void ALMPlayerCharacter::StartFallDeath()
+{
+    ULMCombatAttributeSet* PlayerStats = DamageAttributes.Get();
+    if (bPlayerDeathStarted || !PlayerStats || !IsAliveForCombat())
+        return;
+
+    // 전투 피격용 각성 보호가 추락 사망을 막거나 사망 뒤 연출을 예약하지 않게 한다.
+    StopAwakeningWatch();
+    const float LostHealth = PlayerStats->GetHealth();
+    PlayerStats->SetHealth(0.0f);
+    HandlePlayerDamage(LostHealth, true);
+}
+
+// 각성 보호가 확정된 타격은 제외하고, 사망 태그를 먼저 붙여 연속 피해와 입력을 차단한다.
+void ALMPlayerCharacter::HandlePlayerDamage(float ActualDamage, bool bHealthDepleted)
+{
+    ULMAbilitySystemComponent* PlayerASC = Cast<ULMAbilitySystemComponent>(GetAbilitySystemComponent());
+    if (!PlayerASC || PlayerASC->GetAvatarActor() != this || IsActorBeingDestroyed() || bPlayerDeathStarted || bAwakeningStarted || ActualDamage <= 0.0f)
+        return;
+
+    if (bHealthDepleted)
+    {
+        bPlayerDeathStarted = true;
+        bCanReceiveCombatDamage = false;
+        bCanBeAttackTarget = false;
+        PlayerASC->AddLooseGameplayTag(LMGameplayTags::State_Dead);
+        PlayerASC->AddLooseGameplayTag(LMGameplayTags::State_Input_Blocked);
+    }
+    else if (PlayerASC->HasMatchingGameplayTag(LMGameplayTags::State_Stunned))
+        return;
+
+    PlayerASC->ClearAbilityInput(this);
+    CancelMoveInput();
+    CancelPendingJump();
+    // 같은 프레임의 마지막 피해가 사망이어도 예약은 하나만 남긴다.
+    GetWorldTimerManager().ClearTimer(DamageReactionTimer);
+    DamageReactionTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::SendDamageReaction);
+}
+
+// 공격의 정리 코드가 몽타주를 다시 끊지 않도록 취소가 끝난 뒤 반응을 재생한다.
+void ALMPlayerCharacter::SendDamageReaction()
+{
+    DamageReactionTimer.Invalidate();
+    UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponent();
+    if (!PlayerASC || PlayerASC->GetAvatarActor() != this || IsActorBeingDestroyed() || bAwakeningStarted)
+        return;
+
+    TArray<FGameplayAbilitySpecHandle> StopHandles;
+    for (const FGameplayAbilitySpec& AbilitySpec : PlayerASC->GetActivatableAbilities())
+    {
+        if (AbilitySpec.IsActive() && AbilitySpec.Ability && (bPlayerDeathStarted || AbilitySpec.Ability->IsA<ULMAttackAbility>() || AbilitySpec.Ability->IsA<ULMDodgeAbility>()))
+            StopHandles.Add(AbilitySpec.Handle);
+    }
+    for (const FGameplayAbilitySpecHandle& StopHandle : StopHandles)
+        PlayerASC->CancelAbilityHandle(StopHandle);
+
+    if (bPlayerDeathStarted)
+    {
+        // 지형 충돌과 중력은 유지해 공중에서 죽어도 바닥으로 내려온다.
+        GetCharacterMovement()->Velocity.X = 0.0f;
+        GetCharacterMovement()->Velocity.Y = 0.0f;
+        GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+        GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel4, ECR_Ignore);
+        if (UAnimInstance* PlayerAnim = GetMesh()->GetAnimInstance())
+            PlayerAnim->Montage_Stop(0.08f);
+        OnPlayerDeathStarted();
+        return;
+    }
+
+    if (ensureMsgf(HitReactAbility, TEXT("%s: Assign HitReactAbility and include it in the startup AbilitySet."), *GetName()))
+        PlayerASC->TryActivateAbilityByClass(HitReactAbility);
+}
+
+// PlayerState의 ASC는 유지하되 이번 몸체가 소유한 구독·예약·태그만 회수한다.
+void ALMPlayerCharacter::ClearDamageReaction()
+{
+    GetWorldTimerManager().ClearTimer(DamageReactionTimer);
+    if (DamageAttributes.IsValid())
+        DamageAttributes->OnDamageApplied.Remove(PlayerDamageHandle);
+    DamageAttributes.Reset();
+    PlayerDamageHandle.Reset();
+
+    UAbilitySystemComponent* PlayerASC = GetAbilitySystemComponent();
+    if (bPlayerDeathStarted && PlayerASC && PlayerASC->GetAvatarActor() == this)
+    {
+        // 먼저 입력 차단을 유지한 채 사망 태그를 정리하고, 바로 이어 ASC를 분리한다.
+        PlayerASC->RemoveLooseGameplayTag(LMGameplayTags::State_Dead);
+        PlayerASC->RemoveLooseGameplayTag(LMGameplayTags::State_Input_Blocked);
+    }
+    bPlayerDeathStarted = false;
+}
+
+// 전투 단계의 지정 엘리트를 약하게 보관하며 중복 호출로 1회 상태를 되돌리지 않는다.
+bool ALMPlayerCharacter::WatchAwakening(ALMFieldMonsterCharacter* _AwakeningMob)
+{
+    if (bAwakeningStarted || IsActorBeingDestroyed()) return false;
+    if (!IsValid(_AwakeningMob) || _AwakeningMob->GetWorld() != GetWorld() || !IsAliveForCombat() || !_AwakeningMob->IsAliveForCombat() || !IsHostileTo(_AwakeningMob))
+        return false;
+    if (bWatchingAwakening) return AwakeningMob.Get() == _AwakeningMob;
+
+    AwakeningMob = _AwakeningMob;
+    AwakeningHitCount = 0;
+    AwakeningParryCount = 0;
+    bWatchingAwakening = true;
+    return true;
+}
+
+// 종료와 중단은 자신이 예약한 알림과 보호 상태만 정리한다.
+void ALMPlayerCharacter::StopAwakeningWatch()
+{
+    bWatchingAwakening = false;
+    bAwakeningStarted = false;
+    bAwakeningPending = false;
+    AwakeningHitCount = 0;
+    AwakeningParryCount = 0;
+    AwakeningMob.Reset();
+    if (UWorld* PlayerWorld = GetWorld())
+        PlayerWorld->GetTimerManager().ClearTimer(AwakeningTimer);
+    AwakeningTimer.Invalidate();
+}
+
+// 공격 입력이나 다른 적의 피해가 아니라 현재 전투의 지정 엘리트 적중만 누적한다.
+void ALMPlayerCharacter::RecordAwakeningHit(ALMBaseCharacter* Enemy)
+{
+    if (!bWatchingAwakening || !IsValid(Enemy) || AwakeningMob.Get() != Enemy || !IsAliveForCombat() || !Enemy->IsAliveForCombat())
+        return;
+    if (++AwakeningHitCount < 4) return;
+
+    // 적의 피해 처리 도중에도 플레이어 보호는 즉시 켜고 BP 실행은 다음 틱으로 미룬다.
+    StartAwakening();
+    FinishCombatDamage();
+}
+
+// 패링 성공 수신 시점에 세므로 피격 애니메이션 유무와 관계없이 두 번을 인정한다.
+void ALMPlayerCharacter::RecordAwakeningParry(ALMBaseCharacter* Enemy)
+{
+    if (!bWatchingAwakening || !IsValid(Enemy) || AwakeningMob.Get() != Enemy || !IsAliveForCombat() || !Enemy->IsAliveForCombat())
+        return;
+    if (++AwakeningParryCount < 2) return;
+
+    StartAwakening();
+    FinishCombatDamage();
+}
+
+// 같은 프레임에 여러 조건이 충족되어도 하나의 각성만 예약한다.
+void ALMPlayerCharacter::StartAwakening()
+{
+    if (!bWatchingAwakening) return;
+    bWatchingAwakening = false;
+    bAwakeningStarted = true;
+    bAwakeningPending = true;
+}
+
+// 지정 타격의 예상 HP를 먼저 판정해 사망 알림보다 앞서 보호를 확정한다.
+float ALMPlayerCharacter::ChangeIncomingDamage(const FGameplayEffectSpec& DamageSpec, float RequestedDamage, float OldHealth, float MaximumHealth, bool& bAllowCritical)
+{
+    // 예약 직후 같은 프레임에 들어온 다른 공격도 HP를 깎지 못하게 한다.
+    if (bAwakeningStarted) return 0.0f;
+    if (!bWatchingAwakening) return RequestedDamage;
+    ALMFieldMonsterCharacter* WatchedMob = AwakeningMob.Get();
+    if (!IsValid(WatchedMob) || WatchedMob->IsActorBeingDestroyed())
+    {
+        StopAwakeningWatch();
+        return RequestedDamage;
+    }
+
+    // 낮은 HP로 진입한 경우도 다음 유효피격에서 인정하며 단순 수치 변화는 사용하지 않는다.
+    const float ExpectedHealth = FMath::Clamp(OldHealth - RequestedDamage, 0.0f, MaximumHealth);
+    if (DamageSpec.GetContext().GetEffectCauser() != WatchedMob || OldHealth <= 0.0f || ExpectedHealth >= OldHealth || static_cast<int64>(ExpectedHealth) * 100 > static_cast<int64>(MaximumHealth) * 30)
+        return RequestedDamage;
+
+    StartAwakening();
+    // 이미 1 미만인 체력을 회복시키지 않으면서 이번 치명 타격을 막는다.
+    const float SavedHealth = FMath::Max(ExpectedHealth, FMath::Min(OldHealth, 1.0f));
+    return OldHealth - SavedHealth;
+}
+
+// 속성 계산이 끝난 뒤에만 다음 틱 연출 알림을 등록한다.
+void ALMPlayerCharacter::FinishCombatDamage()
+{
+    if (!bAwakeningPending) return;
+    bAwakeningPending = false;
+    if (UWorld* PlayerWorld = GetWorld())
+        AwakeningTimer = PlayerWorld->GetTimerManager().SetTimerForNextTick(this, &ALMPlayerCharacter::SendAwakeningStarted);
+}
+
+// 대상이나 소유자가 사라졌다면 연출을 시작하지 않고 감지를 정리한다.
+void ALMPlayerCharacter::SendAwakeningStarted()
+{
+    AwakeningTimer.Invalidate();
+    if (!bAwakeningStarted || IsActorBeingDestroyed()) return;
+    if (!AwakeningMob.IsValid() || AwakeningMob->IsActorBeingDestroyed())
+    {
+        StopAwakeningWatch();
+        return;
+    }
+    OnAwakeningStarted.Broadcast();
 }

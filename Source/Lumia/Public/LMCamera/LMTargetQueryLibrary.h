@@ -24,10 +24,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="LM|Focus")
 	static FVector GetFocusPoint(const AActor* Target);
 
-	// OutCandidates를 이번 검사에 통과한 Actor들로 채우고 선정된 Actor 하나를 반환한다.
-	// 후보가 없거나 카메라 조회에 실패하면 빈 배열과 nullptr을 돌려준다.
-	static AActor* FindFocusTargets(APlayerController* PlayerController, float FocusRange, float SwitchMargin, AActor* CurrentTarget, TArray<TWeakObjectPtr<AActor>>& OutCandidates, bool bAttackOnly = false);
+	// 화면 안 후보를 검색하며 유효한 기존 수동 락온은 후보에 추가하지 않고 화면 밖에서도 반환한다.
+	static AActor* FindFocusTargets(APlayerController* PlayerController, float FocusRange, float SwitchMargin, AActor* CurrentTarget, TArray<TWeakObjectPtr<AActor>>& OutCandidates, bool bAttackOnly = false, bool bLockOn = false);
 
-	// 유효한 수동 고정·이번 타·자동 순위 순으로 고르고 고정 대상 상실은 같은 갱신에서 해제한다.
+	// 검색 결과가 기존 수동 대상을 유지한 경우 우선하고, 그 밖에는 화면 안의 이번 타·자동 대상을 고른다.
 	static AActor* ChooseFocusTarget(const TArray<TWeakObjectPtr<AActor>>& Candidates, AActor* AutoTarget, AActor* CurrentTarget, AActor* AttackTarget, bool& bLockOn);
 };

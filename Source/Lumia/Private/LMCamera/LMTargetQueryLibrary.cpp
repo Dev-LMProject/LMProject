@@ -74,7 +74,7 @@ FVector ULMTargetQueryLibrary::GetFocusPoint(const AActor* Target)
 }
 
 // 주변 Actor를 찾고 태그·거리·화면·가림 검사를 통과한 대상 중 하나를 선택한다.
-AActor* ULMTargetQueryLibrary::FindFocusTargets(APlayerController* PlayerController, float FocusRange, float SwitchMargin, AActor* CurrentTarget, TArray<TWeakObjectPtr<AActor>>& OutCandidates, bool bAttackOnly)
+AActor* ULMTargetQueryLibrary::FindFocusTargets(APlayerController* PlayerController, float FocusRange, float SwitchMargin, AActor* CurrentTarget, TArray<TWeakObjectPtr<AActor>>& OutCandidates, bool bAttackOnly, bool bLockOn)
 {
 	// 이전 검색의 대상이 이번 결과에 남지 않도록 출력 배열부터 비운다.
 	OutCandidates.Reset();
@@ -192,13 +192,9 @@ AActor* ULMTargetQueryLibrary::FindFocusTargets(APlayerController* PlayerControl
 
 		FVector2D ScreenPosition;
 
-		// 현재 카메라에서 표적점이 화면의 어느 픽셀에 놓이는지 계산한다.
-		if (!FSceneView::ProjectWorldToScreen(Point, ViewRect, ViewMatrix, ScreenPosition) || ScreenPosition.ContainsNaN())
-			continue;
-
-		// 투영 좌표가 화면 사각형 밖이면 이번 후보에 넣지 않는다.
-		// 기존 선택 대상이어도 이 검사에서 예외를 주지 않는다.
-		if (ScreenPosition.X < ViewRect.Min.X || ScreenPosition.X >= ViewRect.Max.X || ScreenPosition.Y < ViewRect.Min.Y || ScreenPosition.Y >= ViewRect.Max.Y)
+		// 수동으로 고정한 적은 카메라가 따라잡을 때까지 화면 밖에서도 검사한다.
+		const bool bInView = FSceneView::ProjectWorldToScreen(Point, ViewRect, ViewMatrix, ScreenPosition) && !ScreenPosition.ContainsNaN() && ScreenPosition.X >= ViewRect.Min.X && ScreenPosition.X < ViewRect.Max.X && ScreenPosition.Y >= ViewRect.Min.Y && ScreenPosition.Y < ViewRect.Max.Y;
+		if (!bInView && !(bLockOn && Target == CurrentTarget))
 			continue;
 
 		FHitResult Hit;
@@ -207,6 +203,11 @@ AActor* ULMTargetQueryLibrary::FindFocusTargets(APlayerController* PlayerControl
 		// 대상 자신의 표면에 먼저 닿았다면 대상이 보이는 것으로 허용한다.
 		if (World->LineTraceSingleByChannel(Hit, ProjectionData.ViewOrigin, Point, ECC_Visibility, QueryParams) && Hit.GetActor() != Target)
 			continue;
+
+		// 거리·생존·가림 조건은 그대로 적용하고 화면 밖 락온을 자동 후보에 섞지 않는다.
+		if (bLockOn && Target == CurrentTarget)
+			ValidCurrentTarget = Target;
+		if (!bInView) continue;
 
 		// 위 조건을 전부 통과한 뒤에야 Controller에 전달할 후보 배열에 넣는다.
 		OutCandidates.Add(Target);
@@ -234,15 +235,15 @@ AActor* ULMTargetQueryLibrary::FindFocusTargets(APlayerController* PlayerControl
 
 	// 기존 0.20, 최선 0.19, 여유 0.03이면 기존 대상을 유지한다.
 	// 기존 0.20, 최선 0.15라면 차이가 0.05이므로 최선 대상으로 전환한다.
-	// 화면 밖으로 나간 기존 대상은 ValidCurrentTarget에 들어오지 못하므로 유지되지 않는다.
-	if (ValidCurrentTarget && CurrentScore <= BestScore + SwitchMargin)
+	// 수동 고정은 화면 중앙 점수보다 우선하고, 자동 포커스는 기존 점수 차이로 전환한다.
+	if (ValidCurrentTarget && (bLockOn || CurrentScore <= BestScore + SwitchMargin))
 		return ValidCurrentTarget;
 
 	// 유효 후보가 없었다면 BestTarget은 처음 값인 nullptr이다.
 	return BestTarget;
 }
 
-// 이번 검사에 남은 대상만 사용하고, 상실한 수동 고정을 다른 적에게 자동으로 넘기지 않는다.
+// 검색에서 유지가 허용된 수동 대상만 화면 밖에서도 보존하고 상실한 고정을 다른 적에게 넘기지 않는다.
 AActor* ULMTargetQueryLibrary::ChooseFocusTarget(const TArray<TWeakObjectPtr<AActor>>& Candidates, AActor* AutoTarget, AActor* CurrentTarget, AActor* AttackTarget, bool& bLockOn)
 {
 	// 검색 이후 파괴가 시작된 Actor도 선정 결과에서 제외한다.
@@ -251,7 +252,7 @@ AActor* ULMTargetQueryLibrary::ChooseFocusTarget(const TArray<TWeakObjectPtr<AAc
 		return IsValid(Target) && !Target->IsActorBeingDestroyed() && Candidates.Contains(TWeakObjectPtr<AActor>(Target));
 	};
 
-	if (bLockOn && IsCandidate(CurrentTarget))
+	if (bLockOn && IsValid(CurrentTarget) && !CurrentTarget->IsActorBeingDestroyed() && CurrentTarget == AutoTarget)
 		return CurrentTarget;
 
 	// 같은 갱신에서 자동 선정으로 복귀하되, 진행 중인 한 타의 대상은 새로 지정하지 않는다.
