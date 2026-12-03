@@ -16,6 +16,7 @@ struct FHitResult;
 struct FGameplayTag;
 
 DECLARE_MULTICAST_DELEGATE(FLMInteractionTagsChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLMOnLoreReadClosed);
 
 UENUM(BlueprintType)
 enum class EInteractionFailure:uint8 {
@@ -56,6 +57,10 @@ public:
     FLMInteractionTagsChanged InteractionTagsChanged;
     // 기존 기록 UI가 실제로 열렸을 때만 기록 획득 장치에 알린다.
     FSimpleMulticastDelegate OnLoreOpened;
+
+    // 이 장치에서 연 기록을 플레이어가 닫고 조작권을 돌려받으면 알린다.
+    UPROPERTY(BlueprintAssignable, Category = "Interaction|Lore")
+    FLMOnLoreReadClosed OnLoreReadClosed;
 
     // 요청 태그가 비어 있지 않고 대상의 태그에 모두 포함되는지 반환한다.
     bool MatchesInteractionTags(const FGameplayTagContainer& ActionTags) const;

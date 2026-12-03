@@ -11,6 +11,9 @@ class UTextBlock;
 class UVerticalBox;
 class UWidgetAnimation;
 
+// 닫힌 화면과 플레이어가 닫기 연출을 마쳤는지 전달한다.
+DECLARE_DELEGATE_TwoParams(FLMOnLoreWidgetClosed, UUserWidget*, bool);
+
 // 로어 원본을 채팅 목록으로 표시하고 닫기 입력을 전달한다.
 UCLASS()
 class LUMIA_API ULMLoreWidget : public UUserWidget
@@ -22,7 +25,7 @@ public:
 	ULMLoreWidget(const FObjectInitializer& ObjectInitializer);
 
 	// 로어 원본과 종료 처리를 연결하고 필요하면 닫기 연출을 부모에게 맡긴다.
-	bool InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed, FSimpleDelegate _OnCloseRequested = FSimpleDelegate());
+	bool InitializeLore(ULMLoreData* _LoreData, FLMOnLoreWidgetClosed _OnLoreClosed, FSimpleDelegate _OnCloseRequested = FSimpleDelegate());
 
 	// 열려 있는 카드에서 제목과 본문만 교체하며 같은 기록은 읽던 위치를 유지한다.
 	bool UpdateLore(ULMLoreData* _LoreData);
@@ -84,7 +87,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<ULMLoreData> LoreData;
 
-	FSimpleDelegate OnLoreClosed;
+	FLMOnLoreWidgetClosed OnLoreClosed;
 	FSimpleDelegate OnCloseRequested;
 
 	// 닫기 연출 중 반복 입력으로 재생과 정리가 중복되지 않게 한다.
@@ -100,5 +103,5 @@ private:
 	void OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnimation);
 
 	// 이 창을 열었던 쪽에 닫기 완료를 한 번 전달한다.
-	void FinishLoreClose();
+	void FinishLoreClose(bool bClosedByPlayer);
 };

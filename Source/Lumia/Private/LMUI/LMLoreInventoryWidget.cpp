@@ -98,7 +98,7 @@ void ULMLoreInventoryWidget::ReadLore(TWeakObjectPtr<ULMLoreData> LoreData, TWea
 	{
 		// 다른 외형을 쓰는 기록은 새 카드의 준비가 성공한 뒤 기존 카드를 교체한다.
 		const TStrongObjectPtr<ULMLoreWidget> NextDetail(CreateWidget<ULMLoreWidget>(this, LoreData->WidgetClass));
-		if (bIsClosingInventory || !IsValid(NextDetail.Get()) || !NextDetail->InitializeLore(LoreData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseInventory), FSimpleDelegate::CreateUObject(this, &ThisClass::RequestCloseInventory)))
+		if (bIsClosingInventory || !IsValid(NextDetail.Get()) || !NextDetail->InitializeLore(LoreData.Get(), FLMOnLoreWidgetClosed::CreateWeakLambda(this, [this](UUserWidget*, bool) { CloseInventory(); }), FSimpleDelegate::CreateUObject(this, &ThisClass::RequestCloseInventory)))
 			return;
 		// 제거될 카드의 Destruct가 기록함 전체를 닫지 않도록 먼저 연결을 해제한다.
 		if (IsValid(ActiveDetail))

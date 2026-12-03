@@ -18,7 +18,7 @@ ULMLoreWidget::ULMLoreWidget(const FObjectInitializer& ObjectInitializer) : Supe
 }
 
 // 필수 연결을 확인하고 단독 열람과 부모 화면의 닫기 동작을 구분한다.
-bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FSimpleDelegate _OnLoreClosed, FSimpleDelegate _OnCloseRequested)
+bool ULMLoreWidget::InitializeLore(ULMLoreData* _LoreData, FLMOnLoreWidgetClosed _OnLoreClosed, FSimpleDelegate _OnCloseRequested)
 {
 	// 필수 위젯이나 원본이 빠진 경우 빈 창을 표시한 채 일시정지하지 않는다.
 	if (!IsValid(_LoreData) || !_OnLoreClosed.IsBound() || !IsValid(WidgetTree) || !IsValid(TitleText) || !IsValid(CloseButton) || !IsValid(MessageScroll) || !IsValid(MessageList) || !IsValid(PreviewSender) || !IsValid(PreviewMessage))
@@ -86,7 +86,7 @@ void ULMLoreWidget::RequestClose()
 	}
 
 	// 애니메이션이 없거나 재생을 시작하지 못해도 게임이 멈춘 채 남지 않는다.
-	FinishLoreClose();
+	FinishLoreClose(true);
 }
 
 // 버튼과 본문을 연결하고 단독 기록 화면일 때만 자체 페이드인을 재생한다.
@@ -116,7 +116,7 @@ void ULMLoreWidget::NativeDestruct()
 
 	// 외부에서 제거됐다면 보이지 않는 화면의 연출을 기다리지 않고 즉시 복원한다.
 	if (IsValid(LoreData))
-		FinishLoreClose();
+		FinishLoreClose(false);
 
 	Super::NativeDestruct();
 }
@@ -126,15 +126,15 @@ void ULMLoreWidget::OnCloseAnimationFinished(FWidgetAnimationState& FinishedAnim
 {
 	// 열기 등 다른 애니메이션의 종료는 닫기 완료로 취급하지 않는다.
 	if (bIsClosingLore && FinishedAnimation.GetAnimation() == Close)
-		FinishLoreClose();
+		FinishLoreClose(true);
 }
 
 // 닫기 콜백에서 위젯이 제거되어도 같은 요청을 두 번 전달하지 않는다.
-void ULMLoreWidget::FinishLoreClose()
+void ULMLoreWidget::FinishLoreClose(bool bClosedByPlayer)
 {
 	bIsClosingLore = false;
-	FSimpleDelegate Closed = MoveTemp(OnLoreClosed);
-	Closed.ExecuteIfBound();
+	FLMOnLoreWidgetClosed Closed = MoveTemp(OnLoreClosed);
+	Closed.ExecuteIfBound(this, bClosedByPlayer);
 }
 
 // 자식 위젯에 포커스가 있어도 ESC를 닫기 요청으로 처리한다.

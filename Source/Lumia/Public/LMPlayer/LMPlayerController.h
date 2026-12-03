@@ -153,7 +153,7 @@ public:
 	bool CollectLoreCard(ULMLoreData* LoreData);
 
 	// 현재 필드 상세 창이나 인벤토리에서 보낸 닫기 요청만 처리한다.
-	void CloseLoreWidget(UUserWidget* SourceWidget);
+	void CloseLoreWidget(UUserWidget* SourceWidget, bool bClosedByPlayer = false);
 
 	// 종료된 상호작용 대상이 소유한 로어 창만 닫는다.
 	void CloseLoreFor(ULMInteractionComponent* LoreInteraction);

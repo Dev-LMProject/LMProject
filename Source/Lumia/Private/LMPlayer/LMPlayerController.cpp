@@ -1110,7 +1110,7 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 	if (bReadInPlace)
 	{
 		ULMLoreWidget* Detail = CastChecked<ULMLoreWidget>(NewWidget.Get());
-		if (!Detail->InitializeLore(RequestedData.Get(), FSimpleDelegate::CreateUObject(this, &ThisClass::CloseLoreWidget, NewWidget.Get())))
+		if (!Detail->InitializeLore(RequestedData.Get(), FLMOnLoreWidgetClosed::CreateUObject(this, &ThisClass::CloseLoreWidget)))
 			return false;
 	}
 	else if (!CastChecked<ULMLoreInventoryWidget>(NewWidget.Get())->InitializeInventory(RequestedData.Get()))
@@ -1145,13 +1145,17 @@ bool ALMPlayerController::TryOpenLoreWidget(ULMInteractionComponent* LoreInterac
 }
 
 // 현재 창에서 발생한 닫기 요청만 받아 세션을 정리한다.
-void ALMPlayerController::CloseLoreWidget(UUserWidget* SourceWidget)
+void ALMPlayerController::CloseLoreWidget(UUserWidget* SourceWidget, bool bClosedByPlayer)
 {
 	if (!IsValid(SourceWidget) || ActiveLoreWidget != SourceWidget)
 	{
 		return;
 	}
+	// 정리하면서 지워지는 열람 장치를 보관하고, 조작권을 복원한 뒤에만 후속 연출을 허용한다.
+	const TWeakObjectPtr<ULMInteractionComponent> ClosedReader = ActiveLoreInteraction;
 	ReleaseLoreWidget();
+	if (bClosedByPlayer && ClosedReader.IsValid() && !bIsChangingLoreWidget && !bIsEndingPlay && GetWorld() && !GetWorld()->bIsTearingDown)
+		ClosedReader->OnLoreReadClosed.Broadcast();
 }
 
 // 대상 종료 시 동일한 대상이 연 창만 닫는다.
