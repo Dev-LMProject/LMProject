@@ -591,7 +591,7 @@ void ALMPlayerController::BeginParryFeedback(ALMBaseCharacter* Enemy)
 	UpdateCombatTime();
 }
 
-// 로컬 Cue에서 성공음을 한 번 내고 일시적인 카메라 표현만 시작한다.
+// 로컬 Cue에서 패링 성공음과 접점 스파크를 재생하고 카메라 표현을 시작한다.
 void ALMPlayerController::PlayParryCue(const FGameplayCueParameters& Parameters)
 {
 	if (bIsEndingPlay || !IsLocalPlayerController() || !CombatEffects || Parameters.Instigator.Get() != GetPawn() || IsPaused()) return;
@@ -604,6 +604,19 @@ void ALMPlayerController::PlayParryCue(const FGameplayCueParameters& Parameters)
 	}
 	// 보스의 세 번째 패링 QTE도 성공음은 내지만 이미 시작한 시퀀스 카메라를 덮지 않는다.
 	if (!CanPlayParryFeedback()) return;
+	// 패링은 피해가 0이므로 일반 피격 경로 대신 성공 Cue에서 준비된 효과를 재사용한다.
+	UNiagaraSystem* ParrySystem = CombatEffects->NormalHit.Get();
+	const float ParryScale = CombatEffects->NormalHitScale;
+	const FVector ParryDirection = Enemy->GetActorLocation() - GetPawn()->GetActorLocation();
+	if (ParrySystem && FMath::IsFinite(ParryScale) && ParryScale > 0.0f && !Parameters.Location.ContainsNaN() && !ParryDirection.ContainsNaN())
+	{
+		UNiagaraComponent* ParryEffect = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ParrySystem, Parameters.Location, ParryDirection.Rotation(), FVector(ParryScale), true, false, ENCPoolMethod::AutoRelease, true);
+		if (ParryEffect)
+		{
+			ParryEffect->SetVariableLinearColor(TEXT("User.Color"), CombatEffects->HitColor);
+			ParryEffect->Activate(true);
+		}
+	}
 	if (ALMPlayerCameraManager* ParryCamera = Cast<ALMPlayerCameraManager>(PlayerCameraManager))
 		ParryCamera->StartParryView(Enemy, CombatEffects->ParryZoom, CombatEffects->ParryCameraSeconds, CombatEffects->ParryAimAngle);
 	if (PlayerCameraManager && CombatEffects->ParryShake.IsValid())
@@ -1443,17 +1456,22 @@ void ALMPlayerController::SetFocusResult(const TArray<TWeakObjectPtr<AActor>>& _
 			FocusCandidates.AddUnique(Target);
 	}
 
-	// 이전 선택을 먼저 지우고 새 후보 안에 있는 대상만 다시 선택한다.
+	// 이전 선택을 먼저 지우고 이번 검색에서 반환한 대상만 다시 선택한다.
 	FocusTarget.Reset();
 	
-	// 새로 선정된 대상이 후보 목록에 있을 때 현재 포커스로 저장한다.
+	// 화면 밖 예외는 기존 수동 대상에만 적용하여 보이지 않는 새 적으로 전환하지 않는다.
 	const TWeakObjectPtr<AActor> NewTarget(_FocusTarget);
-	if (IsValid(_FocusTarget) && FocusCandidates.Contains(NewTarget))
+	const bool bKeepLockTarget = bLockOn && NewTarget == PreviousTarget;
+	if (IsValid(_FocusTarget) && !_FocusTarget->IsActorBeingDestroyed() && (FocusCandidates.Contains(NewTarget) || bKeepLockTarget))
 		FocusTarget = NewTarget;
 
 	// 수동 고정 대상을 잃으면 새 자동 선정 결과가 있어도 고정 상태는 다시 켜지지 않는다.
 	if (bLockOn && !CanLockTarget(FocusTarget.Get()))
+	{
 		StopLockOn();
+		if (!FocusCandidates.Contains(FocusTarget))
+			FocusTarget.Reset();
+	}
 
 	// 공격 보조 대상의 상실이 카메라의 자동 선정을 지우지 않게 별도로 검증한다.
 	if (IsAttackFocusActive())
@@ -1472,9 +1490,9 @@ void ALMPlayerController::SetFocusResult(const TArray<TWeakObjectPtr<AActor>>& _
 		AttackFocusTarget.Reset();
 	}
 
-	// 수동 선택과 이번 타의 적은 달라도 되지만 둘 다 현재 감지 후보 안에 있어야 한다.
-	checkSlow(!FocusTarget.IsValid() || FocusCandidates.Contains(FocusTarget));
-	checkSlow(!AttackFocusTarget.IsValid() || FocusCandidates.Contains(AttackFocusTarget));
+	// 화면 밖 예외는 유효한 수동 락온 한 명뿐이며 일반 공격 대상의 범위는 넓히지 않는다.
+	checkSlow(!FocusTarget.IsValid() || FocusCandidates.Contains(FocusTarget) || (bLockOn && CanLockTarget(FocusTarget.Get())));
+	checkSlow(!AttackFocusTarget.IsValid() || CanLockTarget(AttackFocusTarget.Get()));
 
 	// Get() 결과만 비교하면 파괴된 이전 대상과 새 nullptr이 같아 보일 수 있다.
 	// 약한 참조 자체를 비교해 그 경우에도 선택 해제 알림을 보낸다.
@@ -1569,14 +1587,20 @@ bool ALMPlayerController::CanUseFocusInput() const
     return CanUpdateFocus() && PlayerCharacter && PlayerCharacter->IsAliveForCombat() && ASC && !ASC->HasMatchingGameplayTag(LMGameplayTags::State_Input_Blocked);
 }
 
-// 중요 오브젝트와 전투 가능한 적을 구분하고 현재 감지 목록에 포함됐는지 확인한다.
+// 전투 가능한 적 중 화면 안 후보 또는 현재 수동으로 고정한 대상만 허용한다.
 bool ALMPlayerController::CanLockTarget(AActor* Target) const
 {
     if (!CanUpdateFocus() || !IsValid(Target)) return false;
     const ALMBaseCharacter* PlayerCharacter = Cast<ALMBaseCharacter>(GetPawn());
     const ALMBaseCharacter* Enemy = Cast<ALMBaseCharacter>(Target);
     const ULMTargetComponent* Point = Target->FindComponentByClass<ULMTargetComponent>();
-    if (!PlayerCharacter || !Enemy || !FocusCandidates.Contains(TWeakObjectPtr<AActor>(Target)))
+    if (!PlayerCharacter || !Enemy || Target->IsActorBeingDestroyed())
+    {
+        return false;
+    }
+
+    // 카메라·공격 보조가 이미 유지한 락온을 화면 이탈만으로 다시 해제하지 않게 한다.
+    if (!FocusCandidates.Contains(TWeakObjectPtr<AActor>(Target)) && !(bLockOn && FocusTarget.Get() == Target))
     {
         return false;
     }

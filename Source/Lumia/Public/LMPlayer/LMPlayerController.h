@@ -192,13 +192,13 @@ public:
 	// 휠을 락온 전환 또는 상호작용 선택에 사용했으면 true를 반환한다.
 	bool HandleMouseWheel(float WheelInput);
 
-	// 현재 감지 후보 중 살아 있는 적만 전투 대상으로 허용한다.
+	// 현재 감지 후보 또는 유지 중인 수동 락온 대상 중 살아 있는 적만 허용한다.
 	bool CanLockTarget(AActor* Target) const;
 
 	// 해킹·일시정지·연출 중인지 검사해 지금 검색할 수 있는지 반환한다.
 	bool CanUpdateFocus() const;
 
-	// 후보 목록을 새 결과로 바꾸고 그 목록에 속한 대상만 현재 선택으로 저장한다.
+	// 화면 안 후보를 교체하고 검색에서 유지가 허용된 기존 수동 락온도 현재 선택으로 저장한다.
 	void SetFocusResult(const TArray<TWeakObjectPtr<AActor>>& _FocusCandidates, AActor* _FocusTarget);
 
 	// 후보 배열을 비우고 선택을 nullptr로 만든 뒤 HUD 표식을 숨긴다.
@@ -457,7 +457,7 @@ private:
 	// 약한 참조이므로 대상이 삭제되면 Get()으로 유효한 Actor를 얻을 수 없게 된다.
 	TArray<TWeakObjectPtr<AActor>> FocusCandidates;
 
-	// 현재 후보 중 선택된 Actor 하나다. 선택이 없으면 비어 있다.
+	// 자동 후보에서 고르거나 사용자가 수동으로 고정한 Actor 하나다. 선택이 없으면 비어 있다.
 	TWeakObjectPtr<AActor> FocusTarget;
 	
 	// 공격이 취소되거나 끝났을 때 어느 GA의 상태를 지워야 하는지 구분한다.
