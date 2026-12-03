@@ -91,8 +91,11 @@ public:
         return MovementPolicy.AllowLook;
     }
     
-    /** 점프 요청을 검사하고 허용된 카메라 줌을 갱신한다. */
+    // 점프와 카메라 줌을 갱신하고 연속 하강 시간과 월드 높이를 검사한다.
     virtual void Tick(float DeltaSeconds) override;
+
+    // 맵의 Kill Z를 통과한 플레이어도 기존 사망 연출과 부활을 거치게 한다.
+    virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 
     /** 기본 이동 정책을 저장하고 현재 GAS 상태의 제한을 함께 반영한다. */
     UFUNCTION(BlueprintCallable, Category = "LM|Movement")
@@ -257,6 +260,19 @@ protected:
     virtual bool ExecutePreparedJump();
 
 private:
+    // 추락한 플레이어의 체력을 소진하고 치명 피해와 같은 사망 처리를 시작한다.
+    void StartFallDeath();
+
+    // 착지 없이 연속으로 하강할 수 있는 시간(초).
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Movement|Fall", meta = (ClampMin = "0.1", Units = "s"))
+    float MaxFallSeconds = 3.0f;
+
+    // 플레이어 캡슐 중심이 이 월드 Z 좌표(cm) 이하로 내려가면 사망한다.
+    UPROPERTY(EditDefaultsOnly, Category = "LM|Movement|Fall", meta = (Units = "cm"))
+    float FallDeathZ = -3000.0f;
+
+    double FallSeconds = 0.0;
+
     // 확정된 피해만 받아 치명 피해를 일반 피격보다 먼저 처리한다.
     void HandlePlayerDamage(float ActualDamage, bool bHealthDepleted);
 

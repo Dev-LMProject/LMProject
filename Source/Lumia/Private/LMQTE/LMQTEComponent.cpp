@@ -41,7 +41,8 @@ bool ULMQTEComponent::IsConfigValid(const FLMQTEConfig& _Config) const
     const bool bMashRule = _Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Mash);
     const bool bDragRule = _Config.InteractionTag.MatchesTagExact(LMGameplayTags::QTE_Interaction_Drag);
     const bool bPhysicalMash = bMashRule && _Config.MashKey.IsValid();
-    if ((!bPressRule && !bMashRule && !bDragRule) || (!bPhysicalMash && !_Config.InputTag.IsValid()) || !FMath::IsFinite(_Config.TimeLimit) || _Config.TimeLimit <= 0.0f)
+    const bool bValidTime = FMath::IsFinite(_Config.TimeLimit) && (_Config.TimeLimit > 0.0f || (bMashRule && _Config.TimeLimit == 0.0f));
+    if ((!bPressRule && !bMashRule && !bDragRule) || (!bPhysicalMash && !_Config.InputTag.IsValid()) || !bValidTime)
     {
         return false;
     }
@@ -162,6 +163,7 @@ float ULMQTEComponent::GetRemainingRatio() const
     if (!bActive) return 0.0f;
     if (RhythmChart.TotalNotes)
         return static_cast<float>(FMath::Clamp(1.0 - GetRhythmTime() / RhythmChart.Duration, 0.0, 1.0));
+    if (Config.TimeLimit == 0.0f) return 1.0f;
     const double Deadline = InputStartTime + Config.TimeLimit;
     return static_cast<float>(FMath::Clamp((Deadline - FPlatformTime::Seconds()) / Config.TimeLimit, 0.0, 1.0));
 }
@@ -212,7 +214,15 @@ void ULMQTEComponent::SubmitMashPress()
 bool ULMQTEComponent::CheckRequest()
 {
     if (!bActive) return true;
-    if (!bAppActive || !RequestOwner.IsValid() || RequestOwner->IsActorBeingDestroyed() || !InputOwner.IsValid() || !InputOwner->CanStartQTE() || !GetWorld() || GetWorld()->IsPaused())
+    const UWorld* World = GetWorld();
+    if (!RequestOwner.IsValid() || RequestOwner->IsActorBeingDestroyed() || !InputOwner.IsValid() || !World || World->bIsTearingDown)
+    {
+        FinishQTE(ELMQTEResult::Cancelled);
+        return true;
+    }
+    // 필수 연타는 포커스가 돌아오거나 게임이 재개될 때까지 현재 요청을 보관하고 입력만 막는다.
+    if (Config.TimeLimit == 0.0f && (!bAppActive || World->IsPaused())) return true;
+    if (!bAppActive || !InputOwner->CanStartQTE())
     {
         FinishQTE(ELMQTEResult::Cancelled);
         return true;
@@ -228,7 +238,7 @@ bool ULMQTEComponent::CheckRequest()
             return false;
         return true;
     }
-    if (FPlatformTime::Seconds() >= InputStartTime + Config.TimeLimit)
+    if (GetRemainingRatio() <= 0.0f)
     {
         FinishQTE(ELMQTEResult::Failed);
         return true;
@@ -335,7 +345,7 @@ void ULMQTEComponent::CancelQTE(int32 RequestId)
     FinishQTE(ELMQTEResult::Cancelled);
 }
 
-// 포커스나 게임 일시정지로 입력을 잃으면 성공 해제로 해석하지 않고 취소한다.
+// 포커스나 일시정지로 눌림을 잃어도 필수 연타의 요청과 진행도는 유지한다.
 void ULMQTEComponent::ResetInputState()
 {
     HeldInputs.Reset();
@@ -343,6 +353,11 @@ void ULMQTEComponent::ResetInputState()
     if (bStarting)
     {
         bStartCancelled = true;
+        return;
+    }
+    if (bActive && !bIsEndingPlay && Config.TimeLimit == 0.0f)
+    {
+        bMustRelease = false;
         return;
     }
     FinishQTE(ELMQTEResult::Cancelled);

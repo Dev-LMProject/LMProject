@@ -10,3 +10,9 @@ bool ULMLoreInventorySubsystem::CollectLore(ULMLoreData* LoreData)
 	CollectedLore.Add(LoreData);
 	return true;
 }
+
+// 시작 메뉴로 돌아가도 남는 획득 기록을 새 게임에 넘기지 않는다.
+void ULMLoreInventorySubsystem::ResetCollectedLore()
+{
+	CollectedLore.Reset();
+}
