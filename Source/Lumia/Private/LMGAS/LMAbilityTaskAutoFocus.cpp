@@ -110,13 +110,13 @@ void ULMAbilityTaskAutoFocus::UpdateFocus()
 	TArray<TWeakObjectPtr<AActor>> Candidates;
 
 	const bool bCanChangeTarget = Controller->CanChangeAttackTarget();
-	AActor* Target = ULMTargetQueryLibrary::FindFocusTargets(Controller, FocusRange, SwitchMargin, Controller->GetFocusTarget(), Candidates, bCanChangeTarget);
-
-	/* 수동 대상 상실 뒤에는 이번 타가 끝나기를 기다리지 않고 자동 선정으로 복귀한다.
-	 * 공격 보조의 대상은 Controller가 별도로 검증하므로 새 적에게 현재 평타를 돌리지 않는다. */
 	bool bKeepLock = Controller->IsLockOn();
 	AActor* CurrentTarget = Controller->GetFocusTarget();
 	AActor* LockedTarget = Controller->CanLockTarget(CurrentTarget) ? CurrentTarget : nullptr;
+	AActor* Target = ULMTargetQueryLibrary::FindFocusTargets(Controller, FocusRange, SwitchMargin, CurrentTarget, Candidates, bCanChangeTarget, bKeepLock && LockedTarget != nullptr);
+
+	/* 수동 대상 상실 뒤에는 이번 타가 끝나기를 기다리지 않고 자동 선정으로 복귀한다.
+	 * 공격 보조의 대상은 Controller가 별도로 검증하므로 새 적에게 현재 평타를 돌리지 않는다. */
 	Target = ULMTargetQueryLibrary::ChooseFocusTarget(Candidates, Target, LockedTarget, Controller->GetAttackFocusTarget(), bKeepLock);
 	if (!bKeepLock)
 		Controller->StopLockOn();
